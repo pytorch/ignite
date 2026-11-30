@@ -135,3 +135,20 @@ class TestDistributed:
 
             for dev in (cos._device, cos._sum_of_cos_similarities.device):
                 assert dev == metric_device, f"{type(dev)}:{dev} vs {type(metric_device)}:{metric_device}"
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_half_precision_no_overflow_or_precision_loss(dtype):
+    # Regression test for https://github.com/pytorch/ignite/issues/3940
+    # Large vector magnitudes overflow float16 dot-product/norm to NaN without float32 upcast,
+    # and large batch sums lose precision in bfloat16.
+    y_pred = torch.full((1024, 16), 200.0, dtype=dtype)
+    y = torch.full((1024, 16), 200.0, dtype=dtype)
+
+    metric = CosineSimilarity()
+    metric.update((y_pred, y))
+    res = metric.compute()
+
+    assert not np.isnan(res)
+    assert not np.isinf(res)
+    assert res == pytest.approx(1.0, rel=1e-5)
