@@ -67,6 +67,9 @@ class Loss(Metric):
 
     .. versionchanged:: 0.5.1
         ``skip_unrolling`` argument is added.
+
+    .. versionchanged:: 0.5.6
+        Float16 and bfloat16 losses are accumulated in float32 to avoid low-precision overflow.
     """
 
     required_output_keys = ("y_pred", "y", "criterion_kwargs")
@@ -100,6 +103,9 @@ class Loss(Metric):
 
         if len(average_loss.shape) != 0:
             raise ValueError("loss_fn did not return the average loss.")
+
+        if average_loss.dtype in (torch.float16, torch.bfloat16):
+            average_loss = average_loss.float()
 
         n = self._batch_size(y)
         self._sum += average_loss.to(self._device) * n
