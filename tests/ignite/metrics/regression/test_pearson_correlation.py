@@ -138,9 +138,8 @@ def test_integration_pearson_correlation(n_times, test_case: tuple[Tensor, Tenso
 
 
 def test_float16_inputs(available_device):
-    torch.manual_seed(0)
-    y = (torch.randn(1024) * 10 + 50).half()
-    y_pred = (y.float() + torch.randn(1024) * 2).half()
+    y = torch.linspace(30, 70, 1024).half()
+    y_pred = (y.float() + 2 * torch.sin(torch.arange(1024).float())).half()
 
     m = PearsonCorrelation(device=available_device)
     m.update((y_pred.to(available_device), y.to(available_device)))
