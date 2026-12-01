@@ -137,6 +137,17 @@ def test_integration_pearson_correlation(n_times, test_case: tuple[Tensor, Tenso
     assert pytest.approx(np_ans, rel=2e-4) == corr
 
 
+def test_float16_inputs(available_device):
+    y = torch.linspace(30, 70, 1024).half()
+    y_pred = (y.float() + 2 * torch.sin(torch.arange(1024).float())).half()
+
+    m = PearsonCorrelation(device=available_device)
+    m.update((y_pred.to(available_device), y.to(available_device)))
+
+    expected = pearsonr(y_pred.double().numpy(), y.double().numpy())[0]
+    assert m.compute() == pytest.approx(expected, rel=1e-4)
+
+
 def test_accumulator_detached(available_device):
     corr = PearsonCorrelation(device=available_device)
     assert corr._device == torch.device(available_device)

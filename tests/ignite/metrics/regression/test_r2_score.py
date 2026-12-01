@@ -65,6 +65,17 @@ def test_r2_score_2(available_device):
     assert m.compute() == pytest.approx(expected)
 
 
+def test_float16_inputs(available_device):
+    y = torch.linspace(30, 70, 1024).half()
+    y_pred = (y.float() + 2 * torch.sin(torch.arange(1024).float())).half()
+
+    m = R2Score(device=available_device)
+    m.update((y_pred.to(available_device), y.to(available_device)))
+
+    expected = r2_score(y.double().numpy(), y_pred.double().numpy())
+    assert m.compute() == pytest.approx(expected, rel=1e-4)
+
+
 def test_integration_r2_score(available_device):
     torch.manual_seed(1)
     size = 105
