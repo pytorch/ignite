@@ -67,6 +67,10 @@ class MeanAbsoluteRelativeError(_BaseRegression):
 
     def _update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
+        if y_pred.dtype in (torch.float16, torch.bfloat16):
+            y_pred = y_pred.to(torch.float32)
+        if y.dtype in (torch.float16, torch.bfloat16):
+            y = y.to(torch.float32)
         if (y == 0).any():
             raise NotComputableError("The ground truth has 0.")
         absolute_error = torch.abs(y_pred - y.view_as(y_pred)) / torch.abs(y.view_as(y_pred))
