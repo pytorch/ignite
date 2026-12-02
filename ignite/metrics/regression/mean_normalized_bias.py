@@ -67,6 +67,10 @@ class MeanNormalizedBias(_BaseRegression):
 
     def _update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
+        if y_pred.dtype in (torch.float16, torch.bfloat16):
+            y_pred = y_pred.float()
+        if y.dtype in (torch.float16, torch.bfloat16):
+            y = y.float()
 
         if (y == 0).any():
             raise NotComputableError("The ground truth has 0.")
