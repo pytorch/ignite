@@ -91,6 +91,14 @@ def test_error_is_not_nan(available_device):
     assert not (torch.isnan(m._sum_of_errors).any() or torch.isinf(m._sum_of_errors).any()), m._sum_of_errors
 
 
+def test_low_precision(available_device):
+    m = CanberraMetric(device=available_device)
+    y_pred = torch.zeros(100_000, dtype=torch.float16, device=available_device)
+    y = torch.ones(100_000, dtype=torch.float16, device=available_device)
+    m.update((y_pred, y))
+    assert m.compute() == pytest.approx(100_000.0)
+
+
 def _test_distrib_compute(device):
     rank = idist.get_rank()
 
