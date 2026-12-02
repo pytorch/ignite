@@ -53,6 +53,14 @@ def test_compute(available_device):
         assert m.compute() == pytest.approx(expected)
 
 
+def test_low_precision(available_device):
+    m = FractionalAbsoluteError(device=available_device)
+    y_pred = torch.zeros(50_000, dtype=torch.float16, device=available_device)
+    y = torch.ones(50_000, dtype=torch.float16, device=available_device)
+    m.update((y_pred, y))
+    assert m.compute() == pytest.approx(2.0)
+
+
 @pytest.mark.parametrize("n_times", range(5))
 @pytest.mark.parametrize(
     "test_cases",
