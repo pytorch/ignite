@@ -173,6 +173,16 @@ def _test_distrib_integration(device):
             _test(n_epochs=2, metric_device=metric_device)
 
 
+def test_float16_overflow():
+    metric = MeanNormalizedBias()
+    y_pred = torch.full((100000,), 10.0, dtype=torch.float16)
+    y = torch.full((100000,), 1.0, dtype=torch.float16)
+    metric.update((y_pred, y))
+    expected_metric = MeanNormalizedBias()
+    expected_metric.update((y_pred.double(), y.double()))
+    assert metric.compute() == pytest.approx(expected_metric.compute())
+
+
 @pytest.mark.distributed
 @pytest.mark.skipif(not idist.has_native_dist_support, reason="Skip if no native dist support")
 @pytest.mark.skipif(torch.cuda.device_count() < 1, reason="Skip if no GPU")
