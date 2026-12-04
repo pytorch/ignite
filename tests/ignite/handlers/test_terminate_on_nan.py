@@ -1,9 +1,26 @@
+import logging
+
 import numpy as np
 import pytest
 import torch
 
 from ignite.engine import Engine, Events, State
 from ignite.handlers import TerminateOnNan
+
+
+def test_no_duplicate_logging_handlers():
+    logger = logging.getLogger(f"ignite.handlers.terminate_on_nan.{TerminateOnNan.__name__}")
+    initial_handlers = list(logger.handlers)
+    try:
+        TerminateOnNan()
+        handler_count_after_first = len(logger.handlers)
+        for _ in range(5):
+            TerminateOnNan()
+        assert len(logger.handlers) == handler_count_after_first
+    finally:
+        for handler in list(logger.handlers):
+            if handler not in initial_handlers:
+                logger.removeHandler(handler)
 
 
 @pytest.mark.parametrize(
