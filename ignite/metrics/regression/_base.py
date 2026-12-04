@@ -37,7 +37,11 @@ def _torch_median(output: torch.Tensor) -> float:
     len_ = len(output)
 
     if len_ % 2 == 0:
-        return float((torch.kthvalue(output, len_ // 2)[0] + torch.kthvalue(output, len_ // 2 + 1)[0]) / 2)
+        lower = torch.kthvalue(output, len_ // 2).values
+        upper = torch.kthvalue(output, len_ // 2 + 1).values
+        total = lower + upper
+        # Halve before adding only when the sum overflows, to preserve small values.
+        return float(torch.where(total.isinf(), lower / 2 + upper / 2, total / 2))
     else:
         return float(torch.kthvalue(output, len_ // 2 + 1)[0])
 

@@ -10,6 +10,15 @@ from ignite.exceptions import NotComputableError
 from ignite.metrics.regression import MedianAbsoluteError
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.float64])
+def test_median_with_large_finite_errors(dtype):
+    largest = torch.finfo(dtype).max
+    errors = torch.tensor([largest / 2, largest], dtype=dtype)
+    metric = MedianAbsoluteError()
+    metric.update((errors, torch.zeros_like(errors)))
+    assert metric.compute() == torch.tensor(largest * 0.75, dtype=dtype).item()
+
+
 def test_zero_sample():
     m = MedianAbsoluteError()
     with pytest.raises(
