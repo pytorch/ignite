@@ -7,6 +7,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, cast, NamedTuple
+import math
+import warnings
 
 import torch
 import torch.nn as nn
@@ -467,6 +469,9 @@ class Checkpoint(Serializable):
             priority = self.score_function(engine)
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
+            if math.isnan(float(priority)):
+                warnings.warn("Score function returned NaN; skipping checkpoint.", UserWarning)
+                return
         else:
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
@@ -781,7 +786,17 @@ class Checkpoint(Serializable):
             state_dict: a dict with "saved" key and list of ``(priority, filename)`` pairs as values.
         """
         super().load_state_dict(state_dict)
-        self._saved = [Checkpoint.Item(p, f) for p, f in state_dict["_saved"]]
+        saved: list[Checkpoint.Item] = []
+        has_nan = False
+        for p, f in state_dict["_saved"]:
+            if isinstance(p, numbers.Number) and math.isnan(float(p)):
+                has_nan = True
+                continue
+            saved.append(Checkpoint.Item(p, f))
+
+        if has_nan:
+            warnings.warn("Loaded checkpoint state contains NaN priority; ignoring NaN entries.", UserWarning)
+        self._saved = saved
 
     @staticmethod
     def get_default_score_fn(metric_name: str, score_sign: float = 1.0) -> Callable:
