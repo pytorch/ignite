@@ -122,7 +122,7 @@ def test_checkpoint_nan_score_warn_and_skip(dirname):
     )
     engine.add_event_handler(Events.EPOCH_COMPLETED, handler)
 
-    with pytest.warns(UserWarning, match="NaN priority"):
+    with pytest.warns(UserWarning, match="Score function returned NaN"):
         engine.run([0] * 4, max_epochs=4)
 
     assert sorted(os.listdir(dirname)) == ["model_val=0.9900.pt"]
