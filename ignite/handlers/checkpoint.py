@@ -1,3 +1,5 @@
+from decimal import Decimal
+import math
 import numbers
 import os
 import stat
@@ -7,8 +9,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, cast, NamedTuple
-import math
 import warnings
+
 
 import torch
 import torch.nn as nn
@@ -457,6 +459,23 @@ class Checkpoint(Serializable):
             return new >= self._saved[0].priority
         else:
             return new > self._saved[0].priority
+            
+    @staticmethod
+    def _is_nan_priority(priority: Any) -> bool:
+        if isinstance(priority, numbers.Integral):
+            return False
+        if isinstance(priority, Decimal):
+            return priority.is_nan()
+        if isinstance(priority, numbers.Real):
+            return math.isnan(float(priority))
+        if isinstance(priority, torch.Tensor) and priority.ndim == 0:
+            return bool(torch.isnan(priority).item())
+        if hasattr(priority, "ndim") and priority.ndim == 0:
+            try:
+                return bool(priority != priority)
+            except Exception:
+                return False
+        return False
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -795,7 +814,10 @@ class Checkpoint(Serializable):
             saved.append(Checkpoint.Item(p, f))
 
         if has_nan:
-            warnings.warn("Loaded checkpoint state contains NaN priority; ignoring NaN entries.", UserWarning)
+            warnings.warn("Loaded checkpoint state contains NaN priority; ignoring NaN entries.",
+                UserWarning,
+                stacklevel=2,
+            )
         self._saved = saved
 
     @staticmethod
