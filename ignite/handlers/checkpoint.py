@@ -488,7 +488,7 @@ class Checkpoint(Serializable):
             priority = self.score_function(engine)
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
-            if math.isnan(float(priority)):
+            if self._is_nan_priority(priority):
                 warnings.warn("Score function returned NaN; skipping checkpoint.", UserWarning)
                 return
         else:
@@ -808,7 +808,7 @@ class Checkpoint(Serializable):
         saved: list[Checkpoint.Item] = []
         has_nan = False
         for p, f in state_dict["_saved"]:
-            if isinstance(p, numbers.Number) and math.isnan(float(p)):
+            if self._is_nan_priority(p):
                 has_nan = True
                 continue
             saved.append(Checkpoint.Item(p, f))
