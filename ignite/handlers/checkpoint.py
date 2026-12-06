@@ -818,6 +818,7 @@ class Checkpoint(Serializable):
                 UserWarning,
                 stacklevel=2,
             )
+        saved.sort(key=lambda it: it.priority)
         self._saved = saved
 
     @staticmethod
