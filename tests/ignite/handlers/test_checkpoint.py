@@ -3,9 +3,11 @@ import stat
 import warnings
 from collections import OrderedDict
 from collections.abc import Mapping
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 import torch
 import torch.nn as nn
@@ -14,7 +16,7 @@ from packaging.version import Version
 import ignite.distributed as idist
 from ignite.engine import Engine, Events, State
 from ignite.handlers import Checkpoint, DiskSaver, EarlyStopping, global_step_from_engine, ModelCheckpoint
-from ignite.handlers.checkpoint import BaseSaveHandler
+from ignite.handlers.checkpoint import BaseSaveHandler, CheckpointEvents
 
 _PREFIX = "PREFIX"
 
@@ -1923,3 +1925,135 @@ def test_checkpoint_on_exception(dirname):
 
     metadata = {"basename": "model", "score_name": None, "priority": 1}
     save_handler.assert_called_with(model.state_dict(), "model_1.pt", metadata)
+
+
+@pytest.mark.parametrize(
+    "nan_val",
+    [float("nan"), np.float32("nan"), np.float64("nan"), Decimal("NaN"), Decimal("sNaN")],
+)
+@pytest.mark.parametrize("n_saved", [1, 2])
+@pytest.mark.parametrize("greater_or_equal", [False, True])
+@pytest.mark.parametrize("score_sign", [1.0, -1.0])
+def test_checkpoint_skips_nan_score(dirname, nan_val, n_saved, greater_or_equal, score_sign):
+    scores = [nan_val, 0.5, 0.8, 0.99] if score_sign > 0 else [nan_val, 0.5, 0.2, 0.01]
+
+    def score_fn(eng):
+        val = scores[eng.state.epoch - 1]
+        return val if isinstance(val, Decimal) else score_sign * val
+
+    ckpt = Checkpoint(
+        {"model": DummyModel()},
+        DiskSaver(dirname, require_empty=False),
+        n_saved=n_saved,
+        score_function=score_fn,
+        score_name="val",
+        greater_or_equal=greater_or_equal,
+    )
+    trainer = Engine(lambda eng, b: b)
+    saved_epochs = []
+    trainer.add_event_handler(Events.EPOCH_COMPLETED, ckpt)
+    trainer.register_events(*CheckpointEvents)
+    trainer.add_event_handler(CheckpointEvents.SAVED_CHECKPOINT, lambda eng: saved_epochs.append(eng.state.epoch))
+
+    with pytest.warns(UserWarning, match="NaN priority"):
+        trainer.run([1], max_epochs=len(scores))
+
+    assert len(ckpt._saved) == n_saved
+    assert all("nan" not in item.filename for item in ckpt._saved)
+    assert saved_epochs == [2, 3, 4]
+
+
+def test_checkpoint_nan_edge_cases(dirname):
+    scores = [float("nan"), 0.5, 0.9]
+    mc = ModelCheckpoint(
+        dirname,
+        filename_prefix="best",
+        n_saved=1,
+        require_empty=False,
+        score_function=lambda eng: scores[eng.state.epoch - 1],
+        score_name="acc",
+    )
+    trainer = Engine(lambda eng, b: b)
+    trainer.add_event_handler(Events.EPOCH_COMPLETED, mc, {"model": DummyModel()})
+    with pytest.warns(UserWarning, match="NaN priority"):
+        trainer.run([1], max_epochs=len(scores))
+    assert len(mc._saved) == 1 and mc._saved[0].priority == 0.9
+
+    ckpt_gs = Checkpoint(
+        {"model": DummyModel()},
+        DiskSaver(dirname, require_empty=False),
+        n_saved=1,
+        global_step_transform=lambda eng, _: [float("nan"), 2, 3][eng.state.epoch - 1],
+    )
+    trainer2 = Engine(lambda eng, b: b)
+    trainer2.add_event_handler(Events.EPOCH_COMPLETED, ckpt_gs)
+    with pytest.warns(UserWarning, match="NaN priority"):
+        trainer2.run([1], max_epochs=3)
+    assert len(ckpt_gs._saved) == 1 and ckpt_gs._saved[0].priority == 3
+
+    ckpt_big = Checkpoint(
+        {"model": DummyModel()},
+        save_handler=lambda c, f: None,
+        n_saved=1,
+        score_function=lambda eng: 10**400,
+        score_name="val",
+    )
+    trainer3 = Engine(lambda eng, b: b)
+    trainer3.add_event_handler(Events.EPOCH_COMPLETED, ckpt_big)
+    trainer3.run([1], max_epochs=1)
+    assert ckpt_big._saved[0].priority == 10**400
+
+    ckpt_inf = Checkpoint(
+        {"model": DummyModel()},
+        save_handler=lambda c, f: None,
+        n_saved=1,
+        score_function=lambda eng: [float("-inf"), 0.5, float("inf")][eng.state.epoch - 1],
+        score_name="val",
+    )
+    trainer4 = Engine(lambda eng, b: b)
+    trainer4.add_event_handler(Events.EPOCH_COMPLETED, ckpt_inf)
+    trainer4.run([1], max_epochs=3)
+    assert ckpt_inf._saved[0].priority == float("inf")
+
+    for bad in [complex(1, 2), np.complex128(complex(1.0, float("nan")))]:
+        ckpt_bad = Checkpoint(
+            {"model": DummyModel()},
+            save_handler=lambda c, f: None,
+            n_saved=1,
+            score_function=lambda eng, v=bad: v,
+            score_name="val",
+        )
+        trainer_bad = Engine(lambda eng, b: b)
+        trainer_bad.add_event_handler(Events.EPOCH_COMPLETED, ckpt_bad)
+        with pytest.raises(ValueError, match="Output of score_function should be a number"):
+            trainer_bad.run([1], max_epochs=1)
+
+
+def test_checkpoint_load_state_dict_filters_and_resorts_nan(dirname):
+    Path(dirname, "a.pt").write_bytes(b"a")
+    Path(dirname, "b.pt").write_bytes(b"b")
+    ckpt = Checkpoint(
+        {"model": DummyModel()},
+        DiskSaver(dirname, require_empty=False),
+        n_saved=2,
+        score_function=lambda eng: [0.7, 0.9][eng.state.epoch - 1],
+        score_name="val",
+    )
+    with pytest.warns(UserWarning, match="ignored NaN priority"):
+        ckpt.load_state_dict(
+            {
+                "_saved": [
+                    (0.8, "a.pt"),
+                    (float("nan"), "nan.pt"),
+                    (torch.tensor(float("nan")), "t.pt"),
+                    (np.array(float("nan")), "n.pt"),
+                    (0.5, "b.pt"),
+                ]
+            }
+        )
+    assert [s.priority for s in ckpt._saved] == [0.5, 0.8]
+
+    trainer = Engine(lambda eng, b: b)
+    trainer.add_event_handler(Events.EPOCH_COMPLETED, ckpt)
+    trainer.run([1], max_epochs=2)
+    assert [s.priority for s in ckpt._saved] == [0.8, 0.9]
