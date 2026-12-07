@@ -47,6 +47,19 @@ def test_compute(available_device):
     assert gmrae.item() == pytest.approx(m.compute())
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.float32, torch.float64])
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_compute_close_targets(available_device, dtype, batch_size):
+    y = torch.tensor([1000.0, 1000.5], dtype=dtype, device=available_device)
+    y_pred = torch.zeros_like(y)
+    m = GeometricMeanRelativeAbsoluteError(device=available_device)
+    for start in range(0, 2, batch_size):
+        m.update((y_pred[start : start + batch_size], y[start : start + batch_size]))
+
+    # The mean is 1000.25; the geometric mean of 4000 and 4002 is sqrt(16008000).
+    assert m.compute() == pytest.approx(16008000**0.5, rel=1e-6)
+
+
 def test_integration(available_device):
     y_pred = torch.rand(size=(100,))
     y = torch.rand(size=(100,))
