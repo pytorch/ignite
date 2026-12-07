@@ -2,12 +2,16 @@ from collections.abc import Callable
 
 import torch
 
+from ignite.exceptions import NotComputableError
 from ignite.metrics.epoch_metric import EpochMetric
 
 from ignite.metrics.regression._base import _torch_median
 
 
 def median_relative_absolute_error_compute_fn(y_pred: torch.Tensor, y: torch.Tensor) -> float:
+    # Undefined for constant ground truth: |y - mean(y)| is 0.
+    if bool(torch.all(y == torch.mean(y))):
+        raise NotComputableError("The ground truth is constant.")
     e = torch.abs(y.view_as(y_pred) - y_pred) / torch.abs(y.view_as(y_pred) - torch.mean(y))
     return _torch_median(e)
 

@@ -99,6 +99,10 @@ class GeometricMeanRelativeAbsoluteError(_BaseRegression):
         _prediction_tensor = cast(torch.Tensor, idist.all_gather(_prediction_tensor))
         _target_tensor = cast(torch.Tensor, idist.all_gather(_target_tensor))
 
+        # Undefined for constant ground truth: |y - mean(y)| is 0.
+        if bool(torch.all(_target_tensor == _target_tensor.mean())):
+            raise NotComputableError("The ground truth is constant.")
+
         result = torch.exp(
             torch.log(
                 torch.abs(_target_tensor - _prediction_tensor) / torch.abs(_target_tensor - _target_tensor.mean())

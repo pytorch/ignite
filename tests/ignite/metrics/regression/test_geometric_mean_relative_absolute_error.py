@@ -19,6 +19,22 @@ def test_zero_sample():
         m.compute()
 
 
+@pytest.mark.parametrize(
+    "y_pred, y",
+    [
+        ([2.0, 3.0, 2.0, 3.0, 2.0], [2.0, 2.0, 2.0, 2.0, 2.0]),
+        ([2.0, 2.0, 2.0, 2.0, 2.0], [2.0, 2.0, 2.0, 2.0, 2.0]),
+        ([1.0], [1.0]),
+        ([2.0], [1.0]),
+    ],
+)
+def test_constant_ground_truth(y_pred, y):
+    m = GeometricMeanRelativeAbsoluteError()
+    m.update((torch.tensor(y_pred), torch.tensor(y)))
+    with pytest.raises(NotComputableError, match="The ground truth is constant"):
+        m.compute()
+
+
 def test_wrong_input_shapes():
     m = GeometricMeanRelativeAbsoluteError()
 
