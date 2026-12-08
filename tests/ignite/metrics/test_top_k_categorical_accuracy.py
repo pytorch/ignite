@@ -15,6 +15,31 @@ def test_zero_div():
     ):
         acc.compute()
 
+@pytest.mark.parametrize("bad_k", [0, -1, -5, True, False])
+def test_invalid_k(bad_k):
+    with pytest.raises(ValueError, match="k should be a positive integer"):
+        TopKCategoricalAccuracy(k=bad_k)
+
+
+def test_wrong_input_shapes():
+    acc = TopKCategoricalAccuracy(k=2)
+
+    with pytest.raises(ValueError, match="y_pred should have 2 dimensions"):
+        acc.update((torch.tensor([0.2, 0.8, 0.3, 0.9]), torch.tensor([0, 1, 0, 1])))
+
+    with pytest.raises(ValueError, match="k should be less than or equal to number of classes"):
+        acc.update((torch.randn(4, 1), torch.tensor([0, 0, 0, 0])))
+
+    with pytest.raises(ValueError, match="y and y_pred should have the same batch size"):
+        acc.update((torch.randn(4, 3), torch.tensor([0, 1])))
+
+
+def test_2d_target_shape_supported():
+    acc = TopKCategoricalAccuracy(k=2)
+    y_pred = torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]])
+    y = torch.tensor([[1], [0]])
+    acc.update((y_pred, y))
+    assert acc.compute() == 1.0
 
 def test_compute(available_device):
     acc = TopKCategoricalAccuracy(2, device=available_device)
