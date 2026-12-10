@@ -455,10 +455,17 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
+        if not self._saved:
+            return True
+        if self._is_nan_priority(new):
+            return False
+        existing = self._saved[0].priority
+        if self._is_nan_priority(existing):
+            return True
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
+            return new >= existing
         else:
-            return new > self._saved[0].priority
+            return new > existing
             
     @staticmethod
     def _is_nan_priority(priority: Any) -> bool:
@@ -489,8 +496,7 @@ class Checkpoint(Serializable):
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
             if self._is_nan_priority(priority):
-                warnings.warn("Score function returned NaN; skipping checkpoint.", UserWarning)
-                return
+                warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         else:
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
@@ -539,8 +545,12 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
-
+            self._saved.sort(
+                key=lambda it: (
+                    not self._is_nan_priority(it.priority),
+                    0 if self._is_nan_priority(it.priority) else it.priority,
+                )
+            )
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
                 checkpoint["checkpointer"] = self.state_dict()
