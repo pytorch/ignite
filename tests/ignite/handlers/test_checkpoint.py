@@ -105,7 +105,7 @@ def test_checkpoint_score_function_wrong_output():
     with pytest.raises(ValueError, match=r"Output of score_function should be a number"):
         checkpointer(trainer)
 
-def test_checkpoint_nan_score_warn_and_skip(dirname):
+def test_checkpoint_nan_score_warn_and_save(dirname):
     scores = iter([float("nan"), 0.5, 0.8, 0.99])
 
     def score_fn(_):
@@ -126,6 +126,29 @@ def test_checkpoint_nan_score_warn_and_skip(dirname):
         engine.run([0] * 4, max_epochs=4)
 
     assert sorted(os.listdir(dirname)) == ["model_val=0.9900.pt"]
+
+
+def test_checkpoint_nan_score_n_saved_none(dirname):
+    scores = iter([float("nan"), 0.5])
+
+    def score_fn(_):
+        return next(scores)
+
+    engine = Engine(lambda e, b: None)
+    model = DummyModel()
+    handler = Checkpoint(
+        {"model": model},
+        DiskSaver(dirname, create_dir=True),
+        score_function=score_fn,
+        score_name="val",
+        n_saved=None,
+    )
+    engine.add_event_handler(Events.EPOCH_COMPLETED, handler)
+
+    with pytest.warns(UserWarning, match="Score function returned NaN"):
+        engine.run([0] * 2, max_epochs=2)
+
+    assert sorted(os.listdir(dirname)) == ["model_val=0.5000.pt", "model_val=nan.pt"]
 
 
 def test_checkpoint_load_state_dict_filters_nan_and_sorts(dirname):
