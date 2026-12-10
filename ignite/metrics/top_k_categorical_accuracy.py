@@ -88,6 +88,8 @@ class TopKCategoricalAccuracy(Metric):
         device: str | torch.device = torch.device("cpu"),
         skip_unrolling: bool = False,
     ) -> None:
+        if k <= 0:
+            raise ValueError(f"k should be a positive integer, but given {k}")
         super().__init__(output_transform, device=device, skip_unrolling=skip_unrolling)
         self._k = k
 
@@ -99,8 +101,24 @@ class TopKCategoricalAccuracy(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
-        sorted_indices = torch.topk(y_pred, self._k, dim=1)[1]
-        expanded_y = y.view(-1, 1).expand(-1, self._k)
+        if y_pred.ndim != 2:
+            raise ValueError(
+                f"y_pred should have 2 dimensions (batch_size, num_classes), "
+                f"but given {y_pred.ndim}D tensor with shape {tuple(y_pred.shape)}"
+            )
+        if not (y.ndim == 1 or (y.ndim == 2 and y.shape[1] == 1)):
+            raise ValueError(
+                f"y should have shape (batch_size,) or (batch_size, 1), but given shape {tuple(y.shape)}"
+            )
+        if y.shape[0] != y_pred.shape[0]:
+            raise ValueError(
+                f"y and y_pred should have the same batch size, "
+                f"but given y of shape {tuple(y.shape)} and y_pred of shape {tuple(y_pred.shape)}"
+            )
+
+        k = min(self._k, y_pred.shape[1])
+        sorted_indices = torch.topk(y_pred, k, dim=1)[1]
+        expanded_y = y.view(-1, 1).expand(-1, k)
         correct = torch.sum(torch.eq(sorted_indices, expanded_y), dim=1)
 
         self._num_correct += torch.sum(correct).to(self._device)
