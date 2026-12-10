@@ -1,3 +1,4 @@
+import math
 import numbers
 import os
 import stat
@@ -5,6 +6,7 @@ import tempfile
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast, NamedTuple
 
@@ -450,11 +452,36 @@ class Checkpoint(Serializable):
             return True
         return len(self._saved) < self.n_saved + int(or_equal)
 
+    @staticmethod
+    def _is_nan_priority(priority: Any) -> bool:
+        if isinstance(priority, numbers.Integral):
+            return False
+        if isinstance(priority, Decimal):
+            return priority.is_nan()
+        if isinstance(priority, numbers.Real):
+            return math.isnan(priority)
+        if isinstance(priority, torch.Tensor) and priority.ndim == 0:
+            return bool(torch.isnan(priority).item())
+        if hasattr(priority, "ndim") and priority.ndim == 0:
+            try:
+                return bool(priority != priority)
+            except Exception:
+                return False
+        return False
+
+    @classmethod
+    def _priority_sort_key(cls, priority: Any) -> tuple[bool, Any]:
+        if cls._is_nan_priority(priority):
+            return (False, 0)
+        return (True, priority)
+
     def _compare_fn(self, new: int | float) -> bool:
+        new_key = self._priority_sort_key(new)
+        saved_key = self._priority_sort_key(self._saved[0].priority)
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
+            return new_key >= saved_key
         else:
-            return new > self._saved[0].priority
+            return new_key > saved_key
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -465,7 +492,7 @@ class Checkpoint(Serializable):
 
         if self.score_function is not None:
             priority = self.score_function(engine)
-            if not isinstance(priority, numbers.Number):
+            if not isinstance(priority, (numbers.Real, Decimal)):
                 raise ValueError("Output of score_function should be a number")
         else:
             if global_step is None:
@@ -515,7 +542,7 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
+            self._saved.sort(key=lambda it: self._priority_sort_key(it[0]))
 
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
@@ -782,6 +809,7 @@ class Checkpoint(Serializable):
         """
         super().load_state_dict(state_dict)
         self._saved = [Checkpoint.Item(p, f) for p, f in state_dict["_saved"]]
+        self._saved.sort(key=lambda it: self._priority_sort_key(it[0]))
 
     @staticmethod
     def get_default_score_fn(metric_name: str, score_sign: float = 1.0) -> Callable:
