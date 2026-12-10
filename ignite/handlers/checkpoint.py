@@ -3,7 +3,6 @@ import numbers
 import os
 import stat
 import tempfile
-import warnings
 from abc import ABCMeta, abstractmethod
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
@@ -470,11 +469,19 @@ class Checkpoint(Serializable):
                 return False
         return False
 
+    @classmethod
+    def _priority_sort_key(cls, priority: Any) -> tuple[bool, Any]:
+        if cls._is_nan_priority(priority):
+            return (False, 0)
+        return (True, priority)
+
     def _compare_fn(self, new: int | float) -> bool:
+        new_key = self._priority_sort_key(new)
+        saved_key = self._priority_sort_key(self._saved[0].priority)
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
+            return new_key >= saved_key
         else:
-            return new > self._saved[0].priority
+            return new_key > saved_key
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -491,14 +498,6 @@ class Checkpoint(Serializable):
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
             priority = global_step
-
-        if self._is_nan_priority(priority):
-            warnings.warn(
-                "Checkpoint received NaN priority; skipping save.",
-                UserWarning,
-                stacklevel=2,
-            )
-            return
 
         priority = cast(int | float, priority)
         if self._check_lt_n_saved() or self._compare_fn(priority):
@@ -543,7 +542,7 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
+            self._saved.sort(key=lambda it: self._priority_sort_key(it[0]))
 
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
@@ -809,17 +808,8 @@ class Checkpoint(Serializable):
             state_dict: a dict with "saved" key and list of ``(priority, filename)`` pairs as values.
         """
         super().load_state_dict(state_dict)
-        self._saved = []
-        for p, f in state_dict["_saved"]:
-            if self._is_nan_priority(p):
-                warnings.warn(
-                    f"Checkpoint.load_state_dict ignored NaN priority entry for {f!r}.",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                continue
-            self._saved.append(Checkpoint.Item(p, f))
-        self._saved.sort(key=lambda it: it[0])
+        self._saved = [Checkpoint.Item(p, f) for p, f in state_dict["_saved"]]
+        self._saved.sort(key=lambda it: self._priority_sort_key(it[0]))
 
     @staticmethod
     def get_default_score_fn(metric_name: str, score_sign: float = 1.0) -> Callable:

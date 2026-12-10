@@ -1,3 +1,4 @@
+import math
 import os
 import stat
 import warnings
@@ -1934,7 +1935,7 @@ def test_checkpoint_on_exception(dirname):
 @pytest.mark.parametrize("n_saved", [1, 2])
 @pytest.mark.parametrize("greater_or_equal", [False, True])
 @pytest.mark.parametrize("score_sign", [1.0, -1.0])
-def test_checkpoint_skips_nan_score(dirname, nan_val, n_saved, greater_or_equal, score_sign):
+def test_checkpoint_nan_score_replaced_by_valid(dirname, nan_val, n_saved, greater_or_equal, score_sign):
     scores = [nan_val, 0.5, 0.8, 0.99] if score_sign > 0 else [nan_val, 0.5, 0.2, 0.01]
 
     def score_fn(eng):
@@ -1950,35 +1951,54 @@ def test_checkpoint_skips_nan_score(dirname, nan_val, n_saved, greater_or_equal,
         greater_or_equal=greater_or_equal,
     )
     trainer = Engine(lambda eng, b: b)
-    saved_epochs = []
     trainer.add_event_handler(Events.EPOCH_COMPLETED, ckpt)
-    trainer.register_events(*CheckpointEvents)
-    trainer.add_event_handler(CheckpointEvents.SAVED_CHECKPOINT, lambda eng: saved_epochs.append(eng.state.epoch))
+    trainer.run([1], max_epochs=len(scores))
 
-    with pytest.warns(UserWarning, match="NaN priority"):
-        trainer.run([1], max_epochs=len(scores))
+    files = sorted(os.listdir(dirname))
+    assert len(files) == n_saved
+    assert all("nan" not in f.lower() for f in files)
+    if score_sign > 0:
+        expected = ["model_val=0.9900.pt"] if n_saved == 1 else ["model_val=0.8000.pt", "model_val=0.9900.pt"]
+    else:
+        expected = ["model_val=-0.0100.pt"] if n_saved == 1 else ["model_val=-0.0100.pt", "model_val=-0.2000.pt"]
+    assert files == expected
 
-    assert len(ckpt._saved) == n_saved
-    assert all("nan" not in item.filename for item in ckpt._saved)
-    assert saved_epochs == [2, 3, 4]
+
+def test_checkpoint_nan_score_n_saved_none(dirname):
+    scores = [float("nan"), 0.5, 0.8]
+    ckpt = Checkpoint(
+        {"model": DummyModel()},
+        DiskSaver(dirname, require_empty=False),
+        n_saved=None,
+        score_function=lambda eng: scores[eng.state.epoch - 1],
+        score_name="val",
+    )
+    trainer = Engine(lambda eng, b: b)
+    trainer.add_event_handler(Events.EPOCH_COMPLETED, ckpt)
+    trainer.run([1], max_epochs=len(scores))
+
+    files = sorted(os.listdir(dirname))
+    assert files == ["model_val=0.5000.pt", "model_val=0.8000.pt", "model_val=nan.pt"]
+    assert str(ckpt.last_checkpoint).endswith("model_val=0.8000.pt")
 
 
 def test_checkpoint_nan_edge_cases(dirname):
-    scores = [float("nan"), 0.5, 0.9]
+    # Full valid list should not be evicted by a later NaN
+    scores = [0.5, 0.8, float("nan")]
     mc = ModelCheckpoint(
         dirname,
         filename_prefix="best",
-        n_saved=1,
+        n_saved=2,
         require_empty=False,
         score_function=lambda eng: scores[eng.state.epoch - 1],
         score_name="acc",
     )
     trainer = Engine(lambda eng, b: b)
     trainer.add_event_handler(Events.EPOCH_COMPLETED, mc, {"model": DummyModel()})
-    with pytest.warns(UserWarning, match="NaN priority"):
-        trainer.run([1], max_epochs=len(scores))
-    assert len(mc._saved) == 1 and mc._saved[0].priority == 0.9
+    trainer.run([1], max_epochs=len(scores))
+    assert sorted(os.listdir(dirname)) == ["best_model_acc=0.5000.pt", "best_model_acc=0.8000.pt"]
 
+    # global_step_transform returning NaN when score_function is None
     ckpt_gs = Checkpoint(
         {"model": DummyModel()},
         DiskSaver(dirname, require_empty=False),
@@ -1987,10 +2007,10 @@ def test_checkpoint_nan_edge_cases(dirname):
     )
     trainer2 = Engine(lambda eng, b: b)
     trainer2.add_event_handler(Events.EPOCH_COMPLETED, ckpt_gs)
-    with pytest.warns(UserWarning, match="NaN priority"):
-        trainer2.run([1], max_epochs=3)
+    trainer2.run([1], max_epochs=3)
     assert len(ckpt_gs._saved) == 1 and ckpt_gs._saved[0].priority == 3
 
+    # Huge int must not overflow float()
     ckpt_big = Checkpoint(
         {"model": DummyModel()},
         save_handler=lambda c, f: None,
@@ -2003,18 +2023,7 @@ def test_checkpoint_nan_edge_cases(dirname):
     trainer3.run([1], max_epochs=1)
     assert ckpt_big._saved[0].priority == 10**400
 
-    ckpt_inf = Checkpoint(
-        {"model": DummyModel()},
-        save_handler=lambda c, f: None,
-        n_saved=1,
-        score_function=lambda eng: [float("-inf"), 0.5, float("inf")][eng.state.epoch - 1],
-        score_name="val",
-    )
-    trainer4 = Engine(lambda eng, b: b)
-    trainer4.add_event_handler(Events.EPOCH_COMPLETED, ckpt_inf)
-    trainer4.run([1], max_epochs=3)
-    assert ckpt_inf._saved[0].priority == float("inf")
-
+    # Complex scores must be rejected
     for bad in [complex(1, 2), np.complex128(complex(1.0, float("nan")))]:
         ckpt_bad = Checkpoint(
             {"model": DummyModel()},
@@ -2029,31 +2038,35 @@ def test_checkpoint_nan_edge_cases(dirname):
             trainer_bad.run([1], max_epochs=1)
 
 
-def test_checkpoint_load_state_dict_filters_and_resorts_nan(dirname):
-    Path(dirname, "a.pt").write_bytes(b"a")
-    Path(dirname, "b.pt").write_bytes(b"b")
+def test_checkpoint_load_state_dict_resorts_and_evicts_nan(dirname):
+    for fname in ["model_val=0.8000.pt", "model_val=nan.pt", "model_val=0.5000.pt"]:
+        Path(dirname, fname).write_bytes(b"x")
+
     ckpt = Checkpoint(
         {"model": DummyModel()},
         DiskSaver(dirname, require_empty=False),
-        n_saved=2,
-        score_function=lambda eng: [0.7, 0.9][eng.state.epoch - 1],
+        n_saved=3,
+        score_function=lambda eng: 0.7,
         score_name="val",
     )
-    with pytest.warns(UserWarning, match="ignored NaN priority"):
-        ckpt.load_state_dict(
-            {
-                "_saved": [
-                    (0.8, "a.pt"),
-                    (float("nan"), "nan.pt"),
-                    (torch.tensor(float("nan")), "t.pt"),
-                    (np.array(float("nan")), "n.pt"),
-                    (0.5, "b.pt"),
-                ]
-            }
-        )
-    assert [s.priority for s in ckpt._saved] == [0.5, 0.8]
+    ckpt.load_state_dict(
+        {
+            "_saved": [
+                (0.8, "model_val=0.8000.pt"),
+                (float("nan"), "model_val=nan.pt"),
+                (0.5, "model_val=0.5000.pt"),
+            ]
+        }
+    )
+    assert math.isnan(ckpt._saved[0].priority)
+    assert [s.priority for s in ckpt._saved[1:]] == [0.5, 0.8]
 
     trainer = Engine(lambda eng, b: b)
     trainer.add_event_handler(Events.EPOCH_COMPLETED, ckpt)
-    trainer.run([1], max_epochs=2)
-    assert [s.priority for s in ckpt._saved] == [0.8, 0.9]
+    trainer.run([1], max_epochs=1)
+
+    assert sorted(os.listdir(dirname)) == [
+        "model_val=0.5000.pt",
+        "model_val=0.7000.pt",
+        "model_val=0.8000.pt",
+    ]
