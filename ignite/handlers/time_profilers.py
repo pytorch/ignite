@@ -1,7 +1,8 @@
 import functools
+import math
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, cast
+from typing import Any
 
 import torch
 
@@ -96,18 +97,23 @@ class BasicTimeProfiler:
         }
 
     def _as_first_started(self, engine: Engine) -> None:
-        if hasattr(engine.state.dataloader, "__len__"):
-            num_iters_per_epoch = len(engine.state.dataloader)  # type: ignore[arg-type]
-        else:
-            if engine.state.epoch_length is None:
-                raise ValueError(
-                    "As epoch_length is not set, we can not use BasicTimeProfiler in this case."
-                    "Please, set trainer.run(..., epoch_length=epoch_length) in order to fix this."
-                )
-            num_iters_per_epoch = engine.state.epoch_length
+        if engine.state.epoch_length is None:
+            raise ValueError(
+                "As epoch_length is not set, we can not use BasicTimeProfiler in this case."
+                "Please, set trainer.run(..., epoch_length=epoch_length) in order to fix this."
+            )
+        num_iters_per_epoch = engine.state.epoch_length
+        self._num_iters_per_epoch = num_iters_per_epoch
 
-        self.max_epochs = cast(int, engine.state.max_epochs)
-        self.total_num_iters = self.max_epochs * num_iters_per_epoch
+        if engine.state.max_epochs is not None:
+            self.max_epochs = engine.state.max_epochs
+            self.total_num_iters = self.max_epochs * num_iters_per_epoch
+        elif engine.state.max_iters is not None:
+            self.total_num_iters = engine.state.max_iters
+            self.max_epochs = math.ceil(self.total_num_iters / num_iters_per_epoch)
+        else:
+            raise ValueError("As max_epochs and max_iters are not set, we can not use BasicTimeProfiler in this case.")
+
         self._reset(self.max_epochs, self.total_num_iters)
 
         self.event_handlers_names = {
@@ -120,8 +126,17 @@ class BasicTimeProfiler:
             if e not in self.events_to_ignore
         }
 
+        # Remove any stale internal handlers from a previous aborted run without mutating STARTED during iteration
+        for e, m in zip(self._events, self._fmethods):
+            if engine.has_event_handler(m, e):
+                engine.remove_event_handler(m, e)
+        for e, m in zip(self._events, self._lmethods):
+            if engine.has_event_handler(m, e):
+                engine.remove_event_handler(m, e)
+
         # Setup all other handlers:
-        engine._event_handlers[Events.STARTED].append((self._as_last_started, (engine,), {}))
+        if not engine.has_event_handler(self._as_last_started, Events.STARTED):
+            engine._event_handlers[Events.STARTED].append((self._as_last_started, (engine,), {}))
 
         for e, m in zip(self._events, self._fmethods):
             engine._event_handlers[e].insert(0, (m, (engine,), {}))
@@ -299,17 +314,23 @@ class BasicTimeProfiler:
         except ImportError:
             raise ModuleNotFoundError("Need pandas to write results as files")
 
-        iters_per_epoch = self.total_num_iters // self.max_epochs
+        iters_per_epoch = getattr(self, "_num_iters_per_epoch", self.total_num_iters // self.max_epochs)
 
-        epochs = torch.arange(self.max_epochs, dtype=torch.float32).repeat_interleave(iters_per_epoch) + 1
+        epochs = (torch.arange(self.max_epochs, dtype=torch.float32).repeat_interleave(iters_per_epoch) + 1)[
+            : self.total_num_iters
+        ]
         iterations = torch.arange(self.total_num_iters, dtype=torch.float32) + 1
         processing_stats = self.processing_times
         dataflow_stats = self.dataflow_times
 
         event_started = self.event_handlers_times[Events.STARTED].repeat_interleave(self.total_num_iters)
         event_completed = self.event_handlers_times[Events.COMPLETED].repeat_interleave(self.total_num_iters)
-        event_epoch_started = self.event_handlers_times[Events.EPOCH_STARTED].repeat_interleave(iters_per_epoch)
-        event_epoch_completed = self.event_handlers_times[Events.EPOCH_COMPLETED].repeat_interleave(iters_per_epoch)
+        event_epoch_started = self.event_handlers_times[Events.EPOCH_STARTED].repeat_interleave(iters_per_epoch)[
+            : self.total_num_iters
+        ]
+        event_epoch_completed = self.event_handlers_times[Events.EPOCH_COMPLETED].repeat_interleave(iters_per_epoch)[
+            : self.total_num_iters
+        ]
 
         event_iter_started = self.event_handlers_times[Events.ITERATION_STARTED]
         event_iter_completed = self.event_handlers_times[Events.ITERATION_COMPLETED]
@@ -550,7 +571,21 @@ class HandlersTimeProfiler:
                 if hasattr(func, "_profiler_original"):
                     engine._event_handlers[e][i] = (func._profiler_original, args, kwargs)
 
+        for handler, event in (
+            (self._processing_timer.reset, Events.ITERATION_STARTED),
+            (self._timeit_processing, Events.ITERATION_COMPLETED),
+            (self._dataflow_timer.reset, Events.GET_BATCH_STARTED),
+            (self._timeit_dataflow, Events.GET_BATCH_COMPLETED),
+        ):
+            if engine.has_event_handler(handler, event):
+                engine.remove_event_handler(handler, event)
+
     def _as_first_started(self, engine: Engine) -> None:
+        # clean up any leftover wrappers or internal handlers from a previous run
+        self._detach_profiler_handlers(engine)
+        if engine.has_event_handler(self._detach_profiler_handlers, Events.COMPLETED):
+            engine.remove_event_handler(self._detach_profiler_handlers, Events.COMPLETED)
+
         # wraps original handlers for profiling
 
         self.event_handlers_names = {
