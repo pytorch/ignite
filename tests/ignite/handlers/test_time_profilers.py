@@ -1,9 +1,11 @@
+import csv
 import sys
 import time
 from unittest.mock import patch
 
 import pytest
 from pytest import approx
+from torch.utils.data import DataLoader, IterableDataset
 
 from ignite.engine import Engine, EventEnum, Events
 from ignite.handlers.time_profilers import BasicTimeProfiler, HandlersTimeProfiler
@@ -883,3 +885,130 @@ def test_get_intermediate_results_during_run_basic_profiler(capsys):
         assert " min/index: (0.0, " not in out, out
 
     dummy_trainer.run(range(true_num_iters), max_epochs=true_max_epochs)
+
+
+@pytest.mark.parametrize(
+    "data, run_kwargs, expected_iters, expected_epochs",
+    [
+        (range(3), {"max_epochs": 2, "epoch_length": 5}, 10, 2),
+        (range(5), {"max_epochs": 2, "epoch_length": 2}, 4, 2),
+        (range(3), {"max_iters": 5}, 5, 2),
+    ],
+)
+def test_basic_profiler_epoch_length_and_max_iters(dirname, data, run_kwargs, expected_iters, expected_epochs):
+    profiler = BasicTimeProfiler()
+    dummy_trainer = get_prepared_engine_for_basic_profiler(0.001)
+    profiler.attach(dummy_trainer)
+
+    dummy_trainer.run(data, **run_kwargs)
+
+    assert profiler.total_num_iters == expected_iters
+    assert profiler.max_epochs == expected_epochs
+    assert len(profiler.processing_times) == expected_iters
+    assert len(profiler.dataflow_times) == expected_iters
+
+    results = profiler.get_results()
+    assert results["event_handlers_stats"]["total_time"] > 0
+
+    fp = dirname / "epoch_length_max_iters.csv"
+    profiler.write_results(fp)
+    with open(fp) as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == expected_iters
+
+
+def test_basic_profiler_iterable_dataset(dirname):
+    class _DummyIterableDataset(IterableDataset):
+        def __iter__(self):
+            i = 0
+            while True:
+                yield i
+                i += 1
+
+    dataloader = DataLoader(_DummyIterableDataset(), batch_size=None)
+
+    profiler = BasicTimeProfiler()
+    dummy_trainer = get_prepared_engine_for_basic_profiler(0.001)
+    profiler.attach(dummy_trainer)
+    with pytest.raises(ValueError, match="epoch_length is not set"):
+        dummy_trainer.run(dataloader, max_epochs=2)
+
+    profiler = BasicTimeProfiler()
+    dummy_trainer = get_prepared_engine_for_basic_profiler(0.001)
+    profiler.attach(dummy_trainer)
+    dummy_trainer.run(dataloader, max_epochs=2, epoch_length=4)
+    assert profiler.total_num_iters == 8
+    assert profiler.max_epochs == 2
+    assert len(profiler.processing_times) == 8
+
+    fp = dirname / "iterable_dataset.csv"
+    profiler.write_results(fp)
+    with open(fp) as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 8
+
+
+@pytest.mark.parametrize("profiler_cls", [BasicTimeProfiler, HandlersTimeProfiler])
+def test_profilers_multiple_runs_and_skip_completed(dirname, profiler_cls):
+    call_counts = {"iter": 0, "completed": 0}
+
+    def on_iter_completed(engine):
+        call_counts["iter"] += 1
+        if getattr(engine.state, "_terminate_early", False) and engine.state.iteration == 2:
+            engine.terminate(skip_completed=True)
+
+    def on_completed(engine):
+        call_counts["completed"] += 1
+
+    engine = Engine(_do_nothing_update_fn)
+    engine.add_event_handler(Events.ITERATION_COMPLETED, on_iter_completed)
+    engine.add_event_handler(Events.COMPLETED, on_completed)
+
+    profiler = profiler_cls()
+    profiler.attach(engine)
+
+    # Run 1: normal run
+    engine.run(range(3), max_epochs=1)
+    assert len(profiler.processing_times) == 3
+    assert len(profiler.dataflow_times) == 3
+    assert call_counts == {"iter": 3, "completed": 1}
+
+    # Run 2: aborted run skipping COMPLETED
+    engine.state._terminate_early = True
+    engine.run(range(3), max_epochs=1)
+    if isinstance(profiler, HandlersTimeProfiler):
+        assert len(profiler.processing_times) == 2
+        assert len(profiler.dataflow_times) == 2
+    else:
+        assert len(profiler.processing_times) == 3
+        assert profiler.processing_times[2] == 0.0
+    assert call_counts == {"iter": 5, "completed": 1}
+
+    # Add a COMPLETED handler dynamically between runs
+    mid_completed_calls = 0
+
+    @engine.on(Events.COMPLETED)
+    def on_mid_completed(_):
+        nonlocal mid_completed_calls
+        mid_completed_calls += 1
+
+    # Run 3: normal run after aborted run (must not duplicate internal wrappers/handlers)
+    engine.state._terminate_early = False
+    engine.run(range(3), max_epochs=1)
+    assert len(profiler.processing_times) == 3
+    assert len(profiler.dataflow_times) == 3
+    assert call_counts == {"iter": 8, "completed": 2}
+    assert mid_completed_calls == 1
+
+    if isinstance(profiler, HandlersTimeProfiler):
+        iter_times = profiler.event_handlers_times[Events.ITERATION_COMPLETED]
+        comp_times = profiler.event_handlers_times[Events.COMPLETED]
+        assert any(k.endswith("on_iter_completed") and len(v) == 3 for k, v in iter_times.items())
+        assert any(k.endswith("on_completed") and len(v) == 1 for k, v in comp_times.items())
+        assert any(k.endswith("on_mid_completed") and len(v) == 1 for k, v in comp_times.items())
+
+    fp = dirname / f"{profiler_cls.__name__}_multi_run.csv"
+    profiler.write_results(fp)
+    with open(fp) as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 3
