@@ -396,12 +396,13 @@ def test_micro_bleu_empty_and_zero_match():
 
 def test_micro_bleu_device_placement(available_device):
     for dev in (available_device, "meta"):
+        expected_device = torch.empty(0, device=dev).device
         bleu = Bleu(average="micro", device=dev)
-        assert bleu.p_numerators.device == torch.device(dev)
-        assert bleu.p_denominators.device == torch.device(dev)
+        assert bleu.p_numerators.device == expected_device
+        assert bleu.p_denominators.device == expected_device
         bleu.reset()
-        assert bleu.p_numerators.device == torch.device(dev)
-        assert bleu.p_denominators.device == torch.device(dev)
+        assert bleu.p_numerators.device == expected_device
+        assert bleu.p_denominators.device == expected_device
 
 
 @pytest.mark.parametrize("average", ["macro", "micro"])
