@@ -8,7 +8,7 @@ from sklearn.metrics import precision_score
 import ignite.distributed as idist
 from ignite.engine import Engine
 from ignite.exceptions import NotComputableError
-from ignite.metrics import Precision
+from ignite.metrics import Precision, Recall
 
 torch.manual_seed(12)
 
@@ -403,6 +403,42 @@ def test_class_names_none_returns_tensor():
     result = pr.compute()
 
     assert isinstance(result, torch.Tensor)
+
+
+@pytest.mark.usefixtures("distributed")
+@pytest.mark.parametrize("metric_class", [Precision, Recall])
+@pytest.mark.parametrize("average", [False, "macro", "weighted", "micro", "samples"])
+def test_precision_recall_with_empty_rank(metric_class, average):
+    if idist.get_world_size() < 2:
+        pytest.skip("requires at least two ranks")
+
+    metric = metric_class(average=average, is_multilabel=average == "samples")
+    with pytest.raises(NotComputableError, match="must have at least one example"):
+        metric.compute()
+
+    if average == "samples":
+        y_pred = torch.tensor([[1, 1], [1, 0]])
+        y = torch.tensor([[1, 0], [1, 1]])
+        expected = 0.75
+    else:
+        y_pred = torch.tensor([[5.0, 0.0], [5.0, 0.0], [0.0, 5.0]])
+        y = torch.tensor([0, 1, 1])
+        per_class = [0.5, 1.0] if metric_class is Precision else [1.0, 0.5]
+        expected = {
+            False: per_class,
+            "macro": 0.75,
+            "weighted": (per_class[0] + 2 * per_class[1]) / 3,
+            "micro": 2 / 3,
+        }[average]
+
+    if idist.get_rank() == 0:
+        metric.update((y_pred, y))
+
+    for _ in range(2):
+        value = metric.compute()
+        if isinstance(value, torch.Tensor):
+            value = value.tolist()
+        assert value == pytest.approx(expected)
 
 
 @pytest.mark.usefixtures("distributed")
