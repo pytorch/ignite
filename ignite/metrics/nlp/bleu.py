@@ -58,7 +58,7 @@ class _Smoother:
 
     @staticmethod
     def no_smooth(numerators: torch.Tensor, denominators: torch.Tensor) -> Sequence[float]:
-        denominators_ = [max(1, d) for d in denominators]
+        denominators_ = [max(1, d.item()) for d in denominators]
         return [n.item() / d for n, d in zip(numerators, denominators_)]
 
 
@@ -150,7 +150,13 @@ class Bleu(Metric):
         self.average = average
 
         if average == "micro":
-            self._state_dict_all_req_keys = ("p_numerators", "p_denominators", "hyp_length_sum", "ref_length_sum")
+            self._state_dict_all_req_keys = (
+                "p_numerators",
+                "p_denominators",
+                "hyp_length_sum",
+                "ref_length_sum",
+                "_num_sentences",
+            )
         else:
             self._state_dict_all_req_keys = ("_sum_of_bleu", "_num_sentences")
 
@@ -195,11 +201,11 @@ class Bleu(Metric):
         # We only need to check for p_numerators[1] == 0, since if there's
         # no unigrams, there won't be any higher order ngrams.
         if p_numerators[1] == 0:
-            return 0
+            return 0.0
 
         # If no smoother, returns 0 if there's at least one a not matching n-grams]
         if self.smoother.smooth == "no_smooth" and min(p_numerators[1:]).item() == 0:
-            return 0
+            return 0.0
 
         # Calculate corpus-level brevity penalty.
         if hyp_length_sum < ref_length_sum:
@@ -236,13 +242,13 @@ class Bleu(Metric):
 
     @reinit__is_reduced
     def reset(self) -> None:
+        self._num_sentences = 0
         if self.average == "macro":
             self._sum_of_bleu = torch.tensor(0.0, dtype=self._double_dtype, device=self._device)
-            self._num_sentences = 0
 
         if self.average == "micro":
-            self.p_numerators = torch.zeros(self.ngrams_order + 1, dtype=self._double_dtype)
-            self.p_denominators = torch.zeros(self.ngrams_order + 1, dtype=self._double_dtype)
+            self.p_numerators = torch.zeros(self.ngrams_order + 1, dtype=self._double_dtype, device=self._device)
+            self.p_denominators = torch.zeros(self.ngrams_order + 1, dtype=self._double_dtype, device=self._device)
             self.hyp_length_sum = 0
             self.ref_length_sum = 0
 
@@ -264,6 +270,7 @@ class Bleu(Metric):
             )
             self.hyp_length_sum += hyp_lengths
             self.ref_length_sum += ref_lengths
+            self._num_sentences += len(y_pred)
 
     @sync_all_reduce("_sum_of_bleu", "_num_sentences")
     def _compute_macro(self) -> torch.Tensor:
@@ -272,8 +279,11 @@ class Bleu(Metric):
 
         return self._sum_of_bleu / self._num_sentences
 
-    @sync_all_reduce("p_numerators", "p_denominators", "hyp_length_sum", "ref_length_sum")
+    @sync_all_reduce("p_numerators", "p_denominators", "hyp_length_sum", "ref_length_sum", "_num_sentences")
     def _compute_micro(self) -> float:
+        if self._num_sentences == 0:
+            raise NotComputableError("Bleu must have at least one example before it can be computed.")
+
         bleu_score = self._brevity_penalty_smoothing(
             p_numerators=self.p_numerators,
             p_denominators=self.p_denominators,

@@ -28,6 +28,9 @@ def test_wrong_inputs():
     with pytest.raises(NotComputableError):
         Bleu().compute()
 
+    with pytest.raises(NotComputableError):
+        Bleu(average="micro").compute()
+
     with pytest.raises(ValueError, match='Average must be either "macro" or "micro"'):
         Bleu(average="macros")
 
@@ -370,3 +373,62 @@ def _test_distrib_xla_nprocs(index):
 def test_distrib_xla_nprocs(xmp_executor):
     n = int(os.environ["NUM_TPU_WORKERS"])
     xmp_executor(_test_distrib_xla_nprocs, args=(), nprocs=n)
+
+
+def test_micro_bleu_empty_and_zero_match():
+    bleu = Bleu(average="micro")
+    with pytest.raises(NotComputableError, match="Bleu must have at least one example"):
+        bleu.compute()
+
+    bleu.update(([], []))
+    with pytest.raises(NotComputableError, match="Bleu must have at least one example"):
+        bleu.compute()
+
+    bleu.update(([[]], [[["a"]]]))
+    score = bleu.compute()
+    assert isinstance(score, float)
+    assert score == 0.0
+
+    bleu.reset()
+    with pytest.raises(NotComputableError, match="Bleu must have at least one example"):
+        bleu.compute()
+
+
+def test_micro_bleu_device_placement(available_device):
+    for dev in (available_device, "meta"):
+        expected_device = torch.empty(0, device=dev).device
+        bleu = Bleu(average="micro", device=dev)
+        assert bleu.p_numerators.device == expected_device
+        assert bleu.p_denominators.device == expected_device
+        bleu.reset()
+        assert bleu.p_numerators.device == expected_device
+        assert bleu.p_denominators.device == expected_device
+
+
+@pytest.mark.parametrize("average", ["macro", "micro"])
+def test_bleu_state_dict(average):
+    bleu = Bleu(ngram=4, smooth="smooth2", average=average)
+    empty_state = bleu.state_dict()
+    restored_empty = Bleu(ngram=4, smooth="smooth2", average=average)
+    restored_empty.load_state_dict(empty_state)
+    with pytest.raises(NotComputableError, match="Bleu must have at least one example"):
+        restored_empty.compute()
+
+    bleu.update(([corpus.cand_1, corpus.cand_2a], [corpus.references_1, corpus.references_2]))
+    saved_state = bleu.state_dict()
+
+    restored = Bleu(ngram=4, smooth="smooth2", average=average)
+    restored.load_state_dict(saved_state)
+
+    bleu.update(([corpus.cand_2b, corpus.cand_3], [corpus.references_2, corpus.references_2]))
+    restored.update(([corpus.cand_2b, corpus.cand_3], [corpus.references_2, corpus.references_2]))
+
+    assert pytest.approx(float(restored.compute())) == float(bleu.compute())
+
+
+def test_no_smooth_returns_floats():
+    from ignite.metrics.nlp.bleu import _Smoother
+
+    for method in ("no_smooth", "smooth1", "nltk_smooth2", "smooth2"):
+        res = _Smoother(method)(torch.tensor([2.0, 1.0]), torch.tensor([4.0, 2.0]))
+        assert all(isinstance(v, float) for v in res)
