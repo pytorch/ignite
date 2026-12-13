@@ -16,6 +16,8 @@ def _kappa_from_conf(conf: torch.Tensor, weights: Literal["linear", "quadratic"]
         raise NotComputableError("CohenKappa cannot be computed on an empty confusion matrix (n == 0).")
 
     n_classes = conf.shape[0]
+    if n_classes == 1:
+        return 0.0
 
     if weights is None:
         p_o = conf.trace() / n
@@ -48,6 +50,9 @@ def _cohen_kappa_score(
 ) -> float:
     if y_pred.ndim > 1 or y.ndim > 1:
         raise ValueError("multilabel-indicator is not supported")
+
+    if y_pred.numel() == 0 or y.numel() == 0:
+        raise NotComputableError("CohenKappa must have at least one example before it can be computed.")
 
     num_classes = int(max(y_pred.max().item(), y.max().item())) + 1
 
@@ -86,12 +91,16 @@ class _CohenKappaEpochMetric(EpochMetric):
 
     @reinit__is_reduced
     def update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
+        self._check_shape(output)
         y_pred, y = output[0].detach(), output[1].detach()
 
         if y_pred.ndim == 2 and y_pred.shape[1] == 1:
             y_pred = y_pred.squeeze(dim=-1)
         if y.ndim == 2 and y.shape[1] == 1:
             y = y.squeeze(dim=-1)
+
+        if y_pred.numel() == 0 and y.numel() == 0:
+            return
 
         super().update((y_pred, y))
 

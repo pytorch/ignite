@@ -425,3 +425,56 @@ def test_num_classes_squeeze_n1():
 
     assert isinstance(res, float)
     assert cohen_kappa_score(y.squeeze().numpy(), y_pred.squeeze().numpy()) == pytest.approx(res)
+
+
+@pytest.mark.parametrize("weights", [None, "linear", "quadratic"])
+@pytest.mark.parametrize("num_classes", [None, 2])
+def test_single_class_zero_weighted(weights, num_classes, available_device):
+    ck = CohenKappa(weights=weights, num_classes=num_classes, device=available_device)
+    y_pred = torch.zeros(4, dtype=torch.long, device=available_device)
+    y = torch.zeros(4, dtype=torch.long, device=available_device)
+
+    ck.update((y_pred, y))
+    res = ck.compute()
+    assert isinstance(res, float)
+    assert res == 0.0
+
+
+@pytest.mark.parametrize("num_classes", [None, 2])
+@pytest.mark.parametrize("shape", [(0,), (0, 1)])
+def test_empty_batch(num_classes, shape, available_device):
+    ck = CohenKappa(num_classes=num_classes, device=available_device)
+    empty = torch.empty(shape, dtype=torch.long, device=available_device)
+    ck.update((empty, empty))
+
+    with pytest.raises(NotComputableError):
+        ck.compute()
+
+
+def test_empty_batch_followed_by_valid_batch(available_device):
+    import warnings
+
+    y_pred = torch.tensor([0, 1, 0, 1], dtype=torch.long, device=available_device)
+    y = torch.tensor([0, 1, 1, 1], dtype=torch.long, device=available_device)
+
+    for num_classes in (None, 2):
+        ck = CohenKappa(num_classes=num_classes, check_compute_fn=True, device=available_device)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            ck.update(
+                (
+                    torch.empty(0, dtype=torch.float32, device=available_device),
+                    torch.empty(0, dtype=torch.float32, device=available_device),
+                )
+            )
+            ck.update((y_pred, y))
+        assert not caught
+        tol = 1e-4 if available_device == "mps" else 1e-6
+        assert ck.compute() == pytest.approx(cohen_kappa_score(y.cpu().numpy(), y_pred.cpu().numpy()), abs=tol)
+
+
+def test_cohen_kappa_score_empty_raises():
+    from ignite.metrics.cohen_kappa import _cohen_kappa_score
+
+    with pytest.raises(NotComputableError, match="CohenKappa must have at least one example"):
+        _cohen_kappa_score(torch.empty(0, dtype=torch.long), torch.empty(0, dtype=torch.long), None, torch.float64)
