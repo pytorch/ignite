@@ -217,6 +217,8 @@ def test_opt_params_handler_on_non_torch_optimizers():
         (Events.COMPLETED, 1, {}),
         (Events.ITERATION_STARTED(every=10), 50 // 10 * 5, {}),
         (Events.STARTED | Events.COMPLETED, 2, {}),
+        (Events.STARTED | Events.COMPLETED, 2, {"a": 0}),
+        (Events.ITERATION_STARTED(every=10) | Events.COMPLETED, 50 // 10 * 5 + 1, {"a": 1, "b": "x"}),
     ],
 )
 def test_attach(event, n_calls, kwargs):
@@ -253,6 +255,31 @@ def test_attach(event, n_calls, kwargs):
     assert mock_log_handler.call_count == n_calls
 
 
+def test_attach_events_list_args_kwargs_and_remove():
+    trainer = Engine(lambda e, b: b)
+    logger = DummyLogger()
+    received = []
+
+    def handler(engine, lgr, event_name, pos_arg, *, kw_arg):
+        received.append((engine, lgr, event_name, pos_arg, kw_arg))
+
+    events = Events.STARTED | Events.ITERATION_COMPLETED(every=2) | Events.COMPLETED
+    handle = logger.attach(trainer, handler, events, "pos", kw_arg=42)
+
+    trainer.run([1, 2, 3, 4], max_epochs=1)
+    assert received == [
+        (trainer, logger, Events.STARTED, "pos", 42),
+        (trainer, logger, Events.ITERATION_COMPLETED, "pos", 42),
+        (trainer, logger, Events.ITERATION_COMPLETED, "pos", 42),
+        (trainer, logger, Events.COMPLETED, "pos", 42),
+    ]
+
+    received.clear()
+    handle.remove()
+    trainer.run([1, 2, 3, 4], max_epochs=1)
+    assert received == []
+
+
 def test_attach_wrong_event_name():
     trainer = Engine(lambda b, e: None)
     logger = DummyLogger()
@@ -266,6 +293,14 @@ def test_attach_wrong_event_name():
 
     with pytest.raises(RuntimeError, match="Unknown event name"):
         logger.attach(trainer, log_handler=mock_log_handler, event_name=events_list)
+
+    mixed_events_list = EventsList()
+    mixed_events_list._events = [Events.STARTED, "unknown"]
+
+    with pytest.raises(RuntimeError, match="Unknown event name"):
+        logger.attach(trainer, log_handler=mock_log_handler, event_name=mixed_events_list)
+
+    assert not trainer.has_event_handler(mock_log_handler, Events.STARTED)
 
 
 def test_attach_on_custom_event():

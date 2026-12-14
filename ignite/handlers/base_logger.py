@@ -257,7 +257,8 @@ class BaseLogger(ABC):
             for name in event_name:
                 if name not in State.event_to_attr:
                     raise RuntimeError(f"Unknown event name '{name}'")
-                engine.add_event_handler(name, log_handler, self, name)
+            for name in event_name:
+                engine.add_event_handler(name, log_handler, self, name, *args, **kwargs)
 
             return RemovableEventHandle(event_name, log_handler, engine)
 
