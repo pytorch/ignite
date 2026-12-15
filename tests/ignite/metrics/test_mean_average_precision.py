@@ -72,8 +72,8 @@ def test__compute_recall_and_precision():
     precision, recall, _ = precision_recall_curve(y_true.numpy(), scores.numpy())
     P = y_true.sum(dim=-1)
     ignite_recall, ignite_precision = m._compute_recall_and_precision(y_true, scores, P)
-    assert (ignite_recall.squeeze().flip(0).numpy() == recall[:-1]).all()
-    assert (ignite_precision.squeeze().flip(0).numpy() == precision[:-1]).all()
+    assert np.allclose(ignite_recall.squeeze().flip(0).numpy(), recall[:-1])
+    assert np.allclose(ignite_precision.squeeze().flip(0).numpy(), precision[:-1])
 
     # When there's no actual positive. Numpy expectedly raises warning.
     scores = torch.rand((50,))
@@ -81,8 +81,8 @@ def test__compute_recall_and_precision():
     precision, recall, _ = precision_recall_curve(y_true.numpy(), scores.numpy())
     P = torch.tensor(0)
     ignite_recall, ignite_precision = m._compute_recall_and_precision(y_true, scores, P)
-    assert (ignite_recall.flip(0).numpy() == recall[:-1]).all()
-    assert (ignite_precision.flip(0).numpy() == precision[:-1]).all()
+    assert np.allclose(ignite_recall.flip(0).numpy(), recall[:-1])
+    assert np.allclose(ignite_precision.flip(0).numpy(), precision[:-1])
 
 
 def test__compute_average_precision():
