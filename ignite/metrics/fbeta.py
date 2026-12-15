@@ -12,12 +12,13 @@ __all__ = ["Fbeta"]
 
 def Fbeta(
     beta: float,
-    average: bool = True,
+    average: bool | str | None = True,
     precision: Precision | None = None,
     recall: Recall | None = None,
     output_transform: Callable | None = None,
     device: str | torch.device | None = None,
     class_names: list[str] | None = None,
+    is_multilabel: bool = False,
 ) -> MetricsLambda:
     r"""Calculates F-beta score.
 
@@ -33,10 +34,32 @@ def Fbeta(
 
     Args:
         beta: weight of precision in harmonic mean
-        average: if True, F-beta score is computed as the unweighted average (across all classes
-            in multiclass case), otherwise, returns a tensor with F-beta score for each class in multiclass case.
-        precision: precision object metric with `average=False` to compute F-beta score
-        recall: recall object metric with `average=False` to compute F-beta score
+        average: available options are
+
+            True
+              default option. F-beta score is computed as the unweighted average across all classes/labels
+              (multiclass and multilabel cases). For binary data, the F-beta score of the positive class is returned.
+
+            False
+              returns a tensor with F-beta score for each class/label in multiclass and multilabel cases.
+              For binary data, the F-beta score of the positive class is returned.
+
+            None
+              like `False` option except that per class F-beta score is returned for binary data as well.
+              For compatibility with Scikit-Learn api.
+
+            'macro'
+              unweighted average of per class/label F-beta scores (2 classes in binary case),
+              as in :func:`sklearn.metrics.fbeta_score`.
+
+            'micro'
+              F-beta score is computed from precision and recall counting stats of classes/labels altogether.
+
+        precision: precision object metric to compute F-beta score. It should be created with
+            ``average=False`` if Fbeta ``average`` is True or False, with ``average=None`` if Fbeta ``average``
+            is None or 'macro', with ``average='micro'`` if Fbeta ``average`` is 'micro', and with the same
+            ``is_multilabel`` as Fbeta.
+        recall: recall object metric to compute F-beta score. The same requirements as for ``precision`` apply.
         output_transform: a callable that is used to transform the
             :class:`~ignite.engine.engine.Engine`'s ``process_function``'s output into the
             form expected by the metric. It is used only if precision or recall are not provided.
@@ -44,6 +67,8 @@ def Fbeta(
             device to be the same as your ``update`` arguments ensures the ``update`` method is non-blocking. By
             default, CPU.
         class_names: list of class name strings used to label per-class output. Default: ``None``.
+        is_multilabel: flag to use in multilabel case. By default, False. It is passed to the internally created
+            precision and recall metrics.
 
     Returns:
         MetricsLambda, F-beta metric
@@ -145,6 +170,9 @@ def Fbeta(
 
     .. versionchanged:: 0.6.0
         ``class_names`` argument is added.
+
+    .. versionchanged:: 0.6.1
+        ``is_multilabel`` argument is added, ``average`` argument accepts ``None``, ``'macro'`` and ``'micro'``.
     """
     if not (beta > 0):
         raise ValueError(f"Beta should be a positive integer, but given {beta}")
@@ -172,11 +200,29 @@ def Fbeta(
                 f"class_names is only applicable when average=False or average=None, got average={average!r}."
             )
 
-    if precision is not None and precision._average:
-        raise ValueError("Input precision metric should have average=False")
+    if not (average is None or isinstance(average, bool) or average in ["macro", "micro"]):
+        raise ValueError(
+            f"Argument average should be None or a boolean or one of values 'macro' and 'micro', but given {average!r}."
+        )
 
-    if recall is not None and recall._average:
-        raise ValueError("Input recall metric should have average=False")
+    # precision and recall should return per class/label values (False/None), except for micro average
+    sub_average: bool | str | None = average if (average is None or average == "micro") else False
+    if average == "macro":
+        sub_average = None
+
+    for name, sub_metric in (("precision", precision), ("recall", recall)):
+        if sub_metric is None:
+            continue
+        if sub_metric._average != sub_average:
+            raise ValueError(
+                f"Input {name} metric should have average={sub_average!r} when Fbeta average={average!r}, "
+                f"but given average={sub_metric._average!r}"
+            )
+        if sub_metric._is_multilabel != is_multilabel:
+            raise ValueError(
+                f"Input {name} metric should have is_multilabel={is_multilabel}, "
+                f"but given is_multilabel={sub_metric._is_multilabel}"
+            )
 
     active_metrics = [m for m in (precision, recall) if m is not None]
 
@@ -194,7 +240,8 @@ def Fbeta(
     if precision is None:
         precision = Precision(
             output_transform=(lambda x: x) if output_transform is None else output_transform,
-            average=False,
+            average=sub_average,
+            is_multilabel=is_multilabel,
             device=cast(str | torch.device, recall._device if recall else device),
             class_names=class_names,
         )
@@ -202,7 +249,8 @@ def Fbeta(
     if recall is None:
         recall = Recall(
             output_transform=(lambda x: x) if output_transform is None else output_transform,
-            average=False,
+            average=sub_average,
+            is_multilabel=is_multilabel,
             device=cast(str | torch.device, precision._device if precision else device),
             class_names=class_names,
         )
@@ -222,7 +270,7 @@ def Fbeta(
 
     fbeta = (1.0 + beta**2) * precision * recall / (beta**2 * precision + recall + 1e-15)
 
-    if average:
+    if average is True or average == "macro":
         fbeta = fbeta.mean().item()
 
     return fbeta

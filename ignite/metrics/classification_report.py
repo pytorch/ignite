@@ -121,7 +121,7 @@ def ClassificationReport(
     # setup all the underlying metrics
     precision = Precision(average=False, is_multilabel=is_multilabel, output_transform=output_transform, device=device)
     recall = Recall(average=False, is_multilabel=is_multilabel, output_transform=output_transform, device=device)
-    fbeta = Fbeta(beta, average=False, precision=precision, recall=recall)
+    fbeta = Fbeta(beta, average=False, precision=precision, recall=recall, is_multilabel=is_multilabel)
     averaged_precision = precision.mean()
     averaged_recall = recall.mean()
     averaged_fbeta = fbeta.mean()
