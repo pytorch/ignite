@@ -51,7 +51,7 @@ class MaximumMeanDiscrepancy(Metric):
     Examples:
         To use with ``Engine`` and ``process_function``, simply attach the metric instance to the engine.
         The output of the engine's ``process_function`` needs to be in the format of
-        ``(x, y)``. If not, ``output_tranform`` can be added
+        ``(x, y)``. If not, ``output_transform`` can be added
         to the metric to transform the output into the form expected by the metric.
 
         For more information on how metric works with :class:`~ignite.engine.engine.Engine`, visit :ref:`attach-engine`.
@@ -82,6 +82,9 @@ class MaximumMeanDiscrepancy(Metric):
 
     .. versionchanged:: 0.5.1
         ``skip_unrolling`` argument is added.
+
+    .. versionchanged:: 0.5.6
+        ``float16`` and ``bfloat16`` inputs are cast to ``float32``.
     """
 
     _state_dict_all_req_keys = ("_xx_sum", "_yy_sum", "_xy_sum", "_num_batches")
@@ -106,6 +109,10 @@ class MaximumMeanDiscrepancy(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
         x, y = output[0].detach(), output[1].detach()
+        if x.dtype in (torch.float16, torch.bfloat16):
+            x = x.float()
+        if y.dtype in (torch.float16, torch.bfloat16):
+            y = y.float()
         if x.shape != y.shape:
             raise ValueError(f"x and y must be in the same shape, got {x.shape} != {y.shape}.")
 
