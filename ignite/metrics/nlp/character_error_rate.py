@@ -92,8 +92,8 @@ class CharacterErrorRate(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[str]) -> None:
         y_pred, y = output[0], output[1]
-        if not isinstance(y_pred, (str, list)) or not isinstance(y, (str, list)):
-            raise TypeError(f"y_pred and y must be str or list[str], got y_pred: {type(y_pred)} and y: {type(y)}")
+        if not ((isinstance(y_pred, str) and isinstance(y, str)) or (isinstance(y_pred, list) and isinstance(y, list))):
+            raise TypeError(f"y_pred and y must both be str or list[str], got y_pred: {type(y_pred)} and y: {type(y)}")
         if isinstance(y_pred, str) and isinstance(y, str):
             y_pred = [y_pred]
             y = [y]
@@ -103,6 +103,8 @@ class CharacterErrorRate(Metric):
             raise ValueError(
                 f"y_pred and y must have the same length. Got y_pred of length {len(y_pred)} and y of length {len(y)}."
             )
+        if len(y_pred) == 0:
+            return
         errors = 0.0
         refs = 0.0
         for p, r in zip(y_pred, y):

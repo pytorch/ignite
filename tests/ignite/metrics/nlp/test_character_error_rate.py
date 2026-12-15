@@ -119,3 +119,56 @@ def test_state_dict_round_trip():
     restored.load_state_dict(cer.state_dict())
 
     assert restored.compute() == pytest.approx(1 / 5)
+
+
+@pytest.mark.parametrize(
+    "y_pred, y",
+    [
+        ("cat", ["c", "a", "t"]),
+        (["c", "a", "t"], "cat"),
+        ("a", ["cat"]),
+        (123, "abc"),
+        ("abc", 123),
+        (("a",), ["a"]),
+    ],
+)
+def test_cer_mixed_or_invalid_container_types(y_pred, y):
+    cer = CharacterErrorRate()
+    with pytest.raises(TypeError, match="y_pred and y must both be str or list"):
+        cer.update((y_pred, y))
+
+
+def test_cer_invalid_element_types_and_length_mismatch():
+    cer = CharacterErrorRate()
+    with pytest.raises(TypeError, match="All elements of y_pred and y must be strings"):
+        cer.update(([123], ["abc"]))
+    with pytest.raises(ValueError, match="y_pred and y must have the same length"):
+        cer.update((["a", "b"], ["a"]))
+    with pytest.raises(ValueError, match="y_pred and y must have the same length"):
+        cer.update(([], ["a"]))
+
+
+def test_cer_empty_batch():
+    cer = CharacterErrorRate()
+    cer.update(([], []))
+    with pytest.raises(NotComputableError):
+        cer.compute()
+
+    cer.update((["helo"], ["hello"]))
+    cer.update(([], []))
+    assert cer.compute() == pytest.approx(1 / 5)
+
+
+def test_cer_engine_integration():
+    from ignite.engine import Engine
+
+    data = [
+        (["helo", "cat"], ["hello", "bat"]),
+        ([], []),
+        (["hello"], ["hello"]),
+    ]
+    evaluator = Engine(lambda engine, batch: batch)
+    cer = CharacterErrorRate()
+    cer.attach(evaluator, "cer")
+    state = evaluator.run(data)
+    assert state.metrics["cer"] == pytest.approx(2 / 13)
