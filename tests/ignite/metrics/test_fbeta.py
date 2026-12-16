@@ -1,5 +1,6 @@
 import os
 
+import numpy as np
 import pytest
 import torch
 from sklearn.metrics import fbeta_score
@@ -286,3 +287,133 @@ def test_class_names_integration(precision_cls, recall_cls, class_names, availab
     assert isinstance(res, dict)
     assert list(res.keys()) == ["cat", "dog", "bird"]
     assert res == {"cat": 1.0, "dog": 1.0, "bird": 1.0}
+
+
+def test_wrong_average_and_is_multilabel_inputs():
+    # 'weighted' and 'samples' can not be composed from per-class precision and recall
+    for average in ["weighted", "samples", "wrong"]:
+        with pytest.raises(ValueError, match=r"Argument average should be None or a boolean or one of values"):
+            Fbeta(1.0, average=average)
+
+        with pytest.raises(ValueError, match=r"Argument average should be None or a boolean or one of values"):
+            Fbeta(1.0, average=average, precision=Precision(average=average), recall=Recall(average=average))
+
+    with pytest.raises(ValueError, match=r"Input precision metric should have is_multilabel=False"):
+        Fbeta(1.0, average=False, precision=Precision(average=False, is_multilabel=True))
+
+    with pytest.raises(ValueError, match=r"Input recall metric should have is_multilabel=False"):
+        Fbeta(1.0, average=False, recall=Recall(average=False, is_multilabel=True))
+
+    with pytest.raises(ValueError, match=r"Input precision metric should have is_multilabel=True"):
+        Fbeta(1.0, average=False, is_multilabel=True, precision=Precision(average=False))
+
+    with pytest.raises(ValueError, match=r"Input recall metric should have is_multilabel=True"):
+        Fbeta(1.0, average=False, is_multilabel=True, recall=Recall(average=False))
+
+    with pytest.raises(ValueError, match=r"Input precision metric should have is_multilabel=True"):
+        Fbeta(
+            1.0,
+            average=True,
+            is_multilabel=True,
+            precision=Precision(average=False),
+            recall=Recall(average=False, is_multilabel=True),
+        )
+
+
+# Fbeta average -> average of the precision and recall metrics it needs
+_SUB_AVERAGE = {False: False, True: False, None: None, "macro": None, "micro": "micro"}
+
+
+@pytest.mark.parametrize("average", [False, True, None, "macro", "micro"])
+@pytest.mark.parametrize("sub_average", [False, True, None, "macro", "micro", "weighted", "samples"])
+@pytest.mark.parametrize("which", ["precision", "recall", "both"])
+def test_wrong_sub_metric_average(average, sub_average, which):
+    expected = _SUB_AVERAGE[average]
+    stored = "macro" if sub_average is True else sub_average
+    if stored == expected:
+        pytest.skip("precision and recall averages are consistent with Fbeta average")
+
+    kwargs = {}
+    if which in ("precision", "both"):
+        kwargs["precision"] = Precision(average=sub_average)
+    if which in ("recall", "both"):
+        kwargs["recall"] = Recall(average=sub_average)
+
+    with pytest.raises(ValueError, match=r"Input (precision|recall) metric should have average="):
+        Fbeta(1.0, average=average, **kwargs)
+
+
+def _make_data(kind, device):
+    torch.manual_seed(12)
+    n_samples, n_classes = 60, 5
+
+    if kind == "binary":
+        y = torch.randint(0, 2, size=(n_samples,))
+        y_pred = torch.randint(0, 2, size=(n_samples,))
+        y_np, y_pred_np = y.numpy(), y_pred.numpy()
+    elif kind == "multiclass":
+        y = torch.randint(0, n_classes, size=(n_samples,))
+        y_pred = torch.rand(n_samples, n_classes)
+        # the last class is never predicted, so that its precision is 0 / 0 -> 0
+        y_pred[:, -1] -= 2.0
+        y_np, y_pred_np = y.numpy(), torch.argmax(y_pred, dim=1).numpy()
+    else:
+        y = torch.randint(0, 2, size=(n_samples, n_classes))
+        y_pred = torch.randint(0, 2, size=(n_samples, n_classes))
+        # the first label is never predicted, so that its precision is 0 / 0 -> 0
+        y_pred[:, 0] = 0
+        y_np, y_pred_np = y.numpy(), y_pred.numpy()
+
+    return y_pred.to(device), y.to(device), y_pred_np, y_np
+
+
+def _sklearn_average(kind, average):
+    if kind == "binary" and isinstance(average, bool):
+        # Fbeta with average=True or False returns the score of the positive class for binary data
+        return "binary"
+    if average is True:
+        return "macro"
+    if average is False:
+        return None
+    return average
+
+
+@pytest.mark.parametrize("kind", ["binary", "multiclass", "multilabel"])
+@pytest.mark.parametrize("average", [False, True, None, "macro", "micro"])
+@pytest.mark.parametrize("beta", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("pre_instantiated", [False, True])
+def test_against_sklearn(kind, average, beta, pre_instantiated, available_device):
+    y_pred, y, y_pred_np, y_np = _make_data(kind, available_device)
+    is_multilabel = kind == "multilabel"
+
+    kwargs = {"beta": beta, "average": average, "is_multilabel": is_multilabel}
+    if pre_instantiated:
+        sub_average = _SUB_AVERAGE[average]
+        kwargs["precision"] = Precision(average=sub_average, is_multilabel=is_multilabel, device=available_device)
+        kwargs["recall"] = Recall(average=sub_average, is_multilabel=is_multilabel, device=available_device)
+    else:
+        kwargs["device"] = available_device
+    metric = Fbeta(**kwargs)
+
+    batch_size = 10
+    n_iters = y.shape[0] // batch_size
+
+    def update_fn(engine, i):
+        s = slice(i * batch_size, (i + 1) * batch_size)
+        return y_pred[s], y[s]
+
+    evaluator = Engine(update_fn)
+    metric.attach(evaluator, "fbeta")
+    state = evaluator.run(list(range(n_iters)), max_epochs=1)
+
+    sk_average = _sklearn_average(kind, average)
+    sk_kwargs = {}
+    if kind == "multiclass":
+        sk_kwargs["labels"] = list(range(y_pred.shape[1]))
+    elif kind == "binary" and sk_average != "binary":
+        sk_kwargs["labels"] = [0, 1]
+    expected = fbeta_score(y_np, y_pred_np, beta=beta, average=sk_average, zero_division=0, **sk_kwargs)
+
+    res = torch.as_tensor(state.metrics["fbeta"]).cpu().numpy()
+    assert res.shape == np.asarray(expected).shape
+    np.testing.assert_allclose(res, expected, rtol=1e-5, atol=1e-6)
