@@ -1,3 +1,5 @@
+from decimal import Decimal
+import math
 import numbers
 import os
 import stat
@@ -7,6 +9,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, cast, NamedTuple
+import warnings
+
 
 import torch
 import torch.nn as nn
@@ -451,10 +455,34 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
+        if not self._saved:
+            return True
+        if self._is_nan_priority(new):
+            return False
+        existing = self._saved[0].priority
+        if self._is_nan_priority(existing):
+            return True
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
+            return new >= existing
         else:
-            return new > self._saved[0].priority
+            return new > existing
+            
+    @staticmethod
+    def _is_nan_priority(priority: Any) -> bool:
+        if isinstance(priority, numbers.Integral):
+            return False
+        if isinstance(priority, Decimal):
+            return priority.is_nan()
+        if isinstance(priority, numbers.Real):
+            return math.isnan(float(priority))
+        if isinstance(priority, torch.Tensor) and priority.ndim == 0:
+            return bool(torch.isnan(priority).item())
+        if hasattr(priority, "ndim") and priority.ndim == 0:
+            try:
+                return bool(priority != priority)
+            except Exception:
+                return False
+        return False
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -467,6 +495,8 @@ class Checkpoint(Serializable):
             priority = self.score_function(engine)
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
+            if self._is_nan_priority(priority):
+                warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         else:
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
@@ -515,8 +545,12 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
-
+            self._saved.sort(
+                key=lambda it: (
+                    not self._is_nan_priority(it.priority),
+                    0 if self._is_nan_priority(it.priority) else it.priority,
+                )
+            )
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
                 checkpoint["checkpointer"] = self.state_dict()
@@ -781,7 +815,21 @@ class Checkpoint(Serializable):
             state_dict: a dict with "saved" key and list of ``(priority, filename)`` pairs as values.
         """
         super().load_state_dict(state_dict)
-        self._saved = [Checkpoint.Item(p, f) for p, f in state_dict["_saved"]]
+        saved: list[Checkpoint.Item] = []
+        has_nan = False
+        for p, f in state_dict["_saved"]:
+            if self._is_nan_priority(p):
+                has_nan = True
+                continue
+            saved.append(Checkpoint.Item(p, f))
+
+        if has_nan:
+            warnings.warn("Loaded checkpoint state contains NaN priority; ignoring NaN entries.",
+                UserWarning,
+                stacklevel=2,
+            )
+        saved.sort(key=lambda it: it.priority)
+        self._saved = saved
 
     @staticmethod
     def get_default_score_fn(metric_name: str, score_sign: float = 1.0) -> Callable:
