@@ -110,11 +110,6 @@ class TopKCategoricalAccuracy(Metric):
             raise ValueError(
                 f"y should have shape (batch_size,) or (batch_size, 1), but given shape {tuple(y.shape)}"
             )
-        if y.shape[0] != y_pred.shape[0]:
-            raise ValueError(
-                f"y and y_pred should have the same batch size, "
-                f"but given y of shape {tuple(y.shape)} and y_pred of shape {tuple(y_pred.shape)}"
-            )
 
         k = min(self._k, y_pred.shape[1])
         sorted_indices = torch.topk(y_pred, k, dim=1)[1]
