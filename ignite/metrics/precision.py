@@ -7,7 +7,7 @@ import torch
 import ignite.distributed as idist
 from ignite.exceptions import NotComputableError
 from ignite.metrics.accuracy import _BaseClassification
-from ignite.metrics.metric import reinit__is_reduced, sync_all_reduce
+from ignite.metrics.metric import reinit__is_reduced
 from ignite.utils import to_onehot
 
 __all__ = ["Precision"]
@@ -134,7 +134,38 @@ class _BasePrecisionRecall(_BaseClassification):
 
         super().reset()
 
-    @sync_all_reduce("_numerator", "_denominator")
+    def _reduce_statistics(self) -> torch.Tensor | None:
+        # Encode the accumulator shape as 0 (no updates), 1 (scalar), or 2 + number of classes.
+        shape_code = 0
+        if self._updated:
+            numerator = cast(torch.Tensor, self._numerator)
+            shape_code = 1 if numerator.ndim == 0 else 2 + numerator.size(0)
+
+        shape_code = cast(int, idist.all_reduce(shape_code, op="MAX"))
+        if shape_code == 0:
+            return None
+
+        weighted = self._average == "weighted"
+        if self._updated:
+            values = (
+                (self._numerator, self._denominator, self._weight)
+                if weighted
+                else (
+                    self._numerator,
+                    self._denominator,
+                )
+            )
+            statistics = torch.stack(
+                [torch.as_tensor(value, dtype=self._double_dtype, device=self._device) for value in values]
+            )
+        else:
+            shape = (3 if weighted else 2,)
+            if shape_code > 1:
+                shape += (shape_code - 2,)
+            statistics = torch.zeros(shape, dtype=self._double_dtype, device=self._device)
+
+        return cast(torch.Tensor, idist.all_reduce(statistics))
+
     def compute(self) -> torch.Tensor | float | dict[str, float]:
         r"""
         Return value of the metric for `average` options `'weighted'` and `'macro'` is computed as follows.
@@ -151,17 +182,26 @@ class _BasePrecisionRecall(_BaseClassification):
             \text{Precision/Recall} = \frac{ numerator }{ denominator }
         """
 
-        if not self._updated:
+        updated = self._updated
+        numerator, denominator, weight = self._numerator, self._denominator, self._weight
+        if idist.get_world_size() > 1:
+            statistics = self._reduce_statistics()
+            updated = statistics is not None
+            if statistics is not None:
+                numerator, denominator = statistics[:2].unbind()
+                if self._average == "weighted":
+                    weight = statistics[2]
+
+        if not updated:
             raise NotComputableError(
                 f"{self.__class__.__name__} must have at least one example before it can be computed."
             )
 
-        fraction = self._numerator / (self._denominator + (self.eps if self._average != "samples" else 0))
+        fraction = numerator / (denominator + (self.eps if self._average != "samples" else 0))
 
         if self._average == "weighted":
-            _weight = idist.all_reduce(self._weight.clone())  # type: ignore[union-attr]
-            sum_of_weights = cast(torch.Tensor, _weight).sum() + self.eps
-            return ((fraction @ _weight) / sum_of_weights).item()  # type: ignore
+            weight = cast(torch.Tensor, weight)
+            return ((cast(torch.Tensor, fraction) @ weight) / (weight.sum() + self.eps)).item()
         elif self._average == "micro" or self._average == "samples":
             return cast(torch.Tensor, fraction).item()
         elif self._average == "macro":
