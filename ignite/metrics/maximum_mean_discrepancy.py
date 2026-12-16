@@ -119,8 +119,13 @@ class MaximumMeanDiscrepancy(Metric):
         if x.ndim >= 3:
             x = x.flatten(start_dim=1)
             y = y.flatten(start_dim=1)
-        elif x.ndim == 1:
+        elif x.ndim < 2:
             raise ValueError(f"x must be in the shape of (B, ...), got {x.shape}.")
+
+        # Unbiased within-sample terms divide by n * (n - 1), which is undefined for n < 2.
+        n = x.shape[0]
+        if n < 2:
+            return
 
         xx, yy, zz = torch.mm(x, x.t()), torch.mm(y, y.t()), torch.mm(x, y.t())
         rx = xx.diag().unsqueeze(0).expand_as(xx)
@@ -136,7 +141,6 @@ class MaximumMeanDiscrepancy(Metric):
         XY = torch.exp(-0.5 * dxy / v)
 
         # unbiased
-        n = x.shape[0]
         XX = (XX.sum() - n) / (n * (n - 1))
         YY = (YY.sum() - n) / (n * (n - 1))
         XY = XY.sum() / (n * n)

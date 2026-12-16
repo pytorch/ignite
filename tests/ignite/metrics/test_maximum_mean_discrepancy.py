@@ -45,12 +45,36 @@ def test_shape_mismatch():
         mmd.update((x, y))
 
 
-def test_invalid_shape():
+@pytest.mark.parametrize("shape", [(2,), ()])
+def test_invalid_shape(shape):
     mmd = MaximumMeanDiscrepancy()
-    x = torch.tensor([2.0, 3.0], dtype=torch.float)
-    y = torch.tensor([4.0, 5.0], dtype=torch.float)
+    x = torch.zeros(shape, dtype=torch.float)
+    y = torch.ones(shape, dtype=torch.float)
     with pytest.raises(ValueError, match=r"x must be in the shape of \(B, ...\), got"):
         mmd.update((x, y))
+
+
+@pytest.mark.parametrize("small_batch_size", [0, 1])
+def test_small_batches_skipped(small_batch_size, available_device):
+    torch.manual_seed(0)
+    mmd = MaximumMeanDiscrepancy(device=available_device)
+    x_small = torch.randn((small_batch_size, 4), device=available_device)
+    y_small = torch.randn((small_batch_size, 4), device=available_device)
+    mmd.update((x_small, y_small))
+    with pytest.raises(
+        NotComputableError, match=r"MaximumMeanDiscrepacy must have at least one batch before it can be computed"
+    ):
+        mmd.compute()
+
+    x_valid = torch.randn((4, 4), device=available_device)
+    y_valid = torch.randn((4, 4), device=available_device)
+    mmd.update((x_valid, y_valid))
+    mmd.update((x_small, y_small))
+
+    expected = float(np.sqrt(np_mmd2(x_valid.cpu().numpy(), y_valid.cpu().numpy())))
+    res = mmd.compute()
+    assert np.isfinite(res)
+    assert res == pytest.approx(expected, abs=1e-4)
 
 
 @pytest.fixture(params=list(range(4)))
