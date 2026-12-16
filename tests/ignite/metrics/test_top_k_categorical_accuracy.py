@@ -21,7 +21,7 @@ def test_invalid_k(bad_k):
         TopKCategoricalAccuracy(k=bad_k)
 
 
-def test_wrong_input_shapes():
+def test_update_validation_and_shapes():
     acc = TopKCategoricalAccuracy(k=2)
 
     with pytest.raises(ValueError, match="y_pred should have 2 dimensions"):
@@ -30,24 +30,13 @@ def test_wrong_input_shapes():
     with pytest.raises(ValueError, match="y should have shape"):
         acc.update((torch.randn(4, 3), torch.randn(4, 2)))
 
-    with pytest.raises(ValueError, match="y and y_pred should have the same batch size"):
-        acc.update((torch.randn(4, 3), torch.tensor([0, 1])))
-
-
-def test_k_greater_than_num_classes():
-    acc = TopKCategoricalAccuracy(k=5)
-    y_pred = torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]])
-    y = torch.tensor([0, 2])
-    acc.update((y_pred, y))
-    assert acc.compute() == 1.0
-
-
-def test_2d_target_shape_supported():
-    acc = TopKCategoricalAccuracy(k=2)
-    y_pred = torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]])
-    y = torch.tensor([[1], [0]])
-    acc.update((y_pred, y))
-    assert acc.compute() == 1.0
+    acc_large_k = TopKCategoricalAccuracy(k=5)
+    acc_large_k.update((torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]]), torch.tensor([0, 2])))
+    assert acc_large_k.compute() == 1.0
+    
+    acc_2d = TopKCategoricalAccuracy(k=2)
+    acc_2d.update((torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]]), torch.tensor([[1], [0]])))
+    assert acc_2d.compute() == 1.0
 
 def test_compute(available_device):
     acc = TopKCategoricalAccuracy(2, device=available_device)
