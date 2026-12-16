@@ -8,7 +8,7 @@ from torch.nn.parallel import DataParallel, DistributedDataParallel
 
 import ignite.distributed as idist
 from ignite.engine import Engine, Events
-from ignite.handlers import EMAHandler
+from ignite.handlers import Checkpoint, DiskSaver, EMAHandler
 
 
 def _get_dummy_model() -> nn.Module:
@@ -129,6 +129,51 @@ def test_ema_load_state_dict(get_dummy_model):
     ema_model = ema_handler.ema_model
     ema_model.load_state_dict(state_dict_1)
     assert ema_model.weight.data.allclose(model_1.weight.data)
+
+
+@pytest.mark.parametrize("every", [1, 3])
+@pytest.mark.parametrize("load_before_attach", [True, False])
+def test_ema_resume_warmup_from_checkpoint(get_dummy_model, dirname, every, load_before_attach):
+    """Test the momentum warmup continues after resuming from a checkpoint"""
+
+    def build():
+        model = get_dummy_model()
+        ema_handler = EMAHandler(model, momentum=0.01, momentum_warmup=0.5, warmup_iters=10)
+        trainer = Engine(_get_dummy_step_fn(model))
+        to_save = {"model": model, "ema_model": ema_handler.ema_model, "ema_handler": ema_handler, "trainer": trainer}
+        return ema_handler, trainer, to_save
+
+    def attach(ema_handler, trainer, momentums):
+        ema_handler.attach(trainer, warn_if_exists=False, event=Events.ITERATION_COMPLETED(every=every))
+        trainer.add_event_handler(
+            Events.ITERATION_COMPLETED(every=every), lambda: momentums.append(trainer.state.ema_momentum)
+        )
+
+    # uninterrupted run
+    ema_handler, trainer, _ = build()
+    expected = []
+    attach(ema_handler, trainer, expected)
+    trainer.run(range(4), max_epochs=3)
+
+    # run interrupted after the first epoch, during the warmup
+    ema_handler, trainer, to_save = build()
+    actual = []
+    attach(ema_handler, trainer, actual)
+    checkpoint = Checkpoint(to_save, DiskSaver(dirname, require_empty=False), n_saved=1)
+    trainer.add_event_handler(Events.EPOCH_COMPLETED, checkpoint)
+    trainer.add_event_handler(Events.EPOCH_COMPLETED(once=1), lambda: trainer.terminate())
+    trainer.run(range(4), max_epochs=3)
+
+    ema_handler, trainer, to_load = build()
+    if not load_before_attach:
+        attach(ema_handler, trainer, actual)
+    Checkpoint.load_objects(to_load, checkpoint=checkpoint.last_checkpoint)
+    if load_before_attach:
+        attach(ema_handler, trainer, actual)
+    trainer.run(range(4), max_epochs=3)
+
+    assert actual == expected
+    assert ema_handler.state_dict() == {"event_index": len(expected)}
 
 
 def test_ema_get_const_momentum(get_dummy_model):

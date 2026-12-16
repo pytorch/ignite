@@ -1,8 +1,11 @@
 import warnings
+from collections import OrderedDict
+from collections.abc import Mapping
 from copy import deepcopy
 
 import torch.nn as nn
 
+from ignite.base import Serializable
 from ignite.engine import CallableEventWithFilter, Engine, Events, EventsList
 from ignite.handlers.param_scheduler import BaseParamScheduler
 from ignite.handlers.state_param_scheduler import LambdaStateScheduler
@@ -25,7 +28,7 @@ class EMAWarmUp:
             return max(self.momentum, curr_momentum)
 
 
-class EMAHandler:
+class EMAHandler(Serializable):
     r"""Exponential moving average (EMA) handler can be used to compute a smoothed version of model.
     The EMA model is updated as follows:
 
@@ -65,7 +68,7 @@ class EMAHandler:
 
           1. Initialize ``model`` (``nn.Module`` or ``DistributedDataParallel``) and ``ema_handler`` (``EMAHandler``).
           2. Build ``trainer`` (``ignite.engine.Engine``).
-          3. Resume from checkpoint for ``model`` and ``ema_handler.ema_model``.
+          3. Resume from checkpoint for ``model``, ``ema_handler.ema_model`` and ``ema_handler``.
           4. Attach ``ema_handler`` to ``trainer``.
 
     Examples:
@@ -78,7 +81,7 @@ class EMAHandler:
               # get the ema model, which is an instance of nn.Module
               ema_model = ema_handler.ema_model
               trainer = Engine(train_step_fn)
-              to_load = {"model": model, "ema_model", ema_model, "trainer", trainer}
+              to_load = {"model": model, "ema_model": ema_model, "ema_handler": ema_handler, "trainer": trainer}
               if resume_from is not None:
                   Checkpoint.load_objects(to_load, checkpoint=resume_from)
 
@@ -146,7 +149,12 @@ class EMAHandler:
 
     .. versionadded:: 0.4.6
 
+    .. versionchanged:: 0.6.0
+        Added ``state_dict`` and ``load_state_dict`` to resume the momentum warmup from a checkpoint.
+
     """
+
+    _state_dict_all_req_keys = ("event_index",)
 
     def __init__(
         self,
@@ -160,8 +168,10 @@ class EMAHandler:
             raise ValueError(f"Invalid momentum: {momentum}")
         self.momentum = momentum
         self._momentum_lambda_obj: EMAWarmUp | None = None
+        self.momentum_scheduler: BaseParamScheduler | None = None
+        # warmup steps done, kept until the scheduler is created in attach()
+        self._event_index = 0
         if momentum_warmup is not None and warmup_iters is not None:
-            self.momentum_scheduler: BaseParamScheduler | None = None
             self._momentum_lambda_obj = EMAWarmUp(momentum_warmup, warmup_iters, momentum)
 
         if not isinstance(model, nn.Module):
@@ -250,7 +260,28 @@ class EMAHandler:
 
         if self._momentum_lambda_obj is not None:
             self.momentum_scheduler = LambdaStateScheduler(self._momentum_lambda_obj, param_name=name)
+            self.momentum_scheduler.event_index = self._event_index
 
             # first update the momentum and then update the EMA model
             self.momentum_scheduler.attach(engine, event)
         engine.add_event_handler(event, self._update_ema_model, name)
+
+    def state_dict(self) -> OrderedDict:
+        """Method returns state dict with ``event_index``, the number of momentum warmup steps done so far.
+        Can be used to resume the momentum warmup from a checkpoint. It is unused if warmup is not enabled.
+        """
+        scheduler = self.momentum_scheduler
+        event_index = scheduler.event_index if scheduler is not None else self._event_index
+        return OrderedDict([("event_index", event_index)])
+
+    def load_state_dict(self, state_dict: Mapping) -> None:
+        """Method replace internal state of the class with provided state dict data. It can be called before or after
+        :meth:`attach`.
+
+        Args:
+            state_dict: a dict with "event_index" key/value.
+        """
+        super().load_state_dict(state_dict)
+        self._event_index = state_dict["event_index"]
+        if self.momentum_scheduler is not None:
+            self.momentum_scheduler.event_index = self._event_index
