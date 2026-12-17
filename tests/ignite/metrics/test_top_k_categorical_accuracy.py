@@ -16,6 +16,31 @@ def test_zero_div():
         acc.compute()
 
 
+def test_validation_and_shapes():
+    for bad_k in (0, -1, -5):
+        with pytest.raises(ValueError, match="k should be a positive integer"):
+            TopKCategoricalAccuracy(k=bad_k)
+
+    acc = TopKCategoricalAccuracy(k=2)
+
+    with pytest.raises(ValueError, match="should have shape"):
+        acc.update((torch.tensor([0.2, 0.8, 0.3, 0.9]), torch.tensor([0, 1, 0, 1])))
+
+    with pytest.raises(ValueError, match="should have shape"):
+        acc.update((torch.randn(4, 3), torch.randn(4, 2)))
+
+    with pytest.raises(ValueError, match="should have shape"):
+        acc.update((torch.randn(4, 3), torch.tensor([0])))
+
+    acc_large_k = TopKCategoricalAccuracy(k=5)
+    acc_large_k.update((torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]]), torch.tensor([0, 2])))
+    assert acc_large_k.compute() == 1.0
+
+    acc_2d = TopKCategoricalAccuracy(k=2)
+    acc_2d.update((torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]]), torch.tensor([[1], [0]])))
+    assert acc_2d.compute() == 1.0
+
+
 def test_compute(available_device):
     acc = TopKCategoricalAccuracy(2, device=available_device)
     assert acc._device == torch.device(available_device)

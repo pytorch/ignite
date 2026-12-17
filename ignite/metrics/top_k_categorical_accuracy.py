@@ -13,6 +13,8 @@ class TopKCategoricalAccuracy(Metric):
     Calculates the top-k categorical accuracy.
 
     - ``update`` must receive output of the form ``(y_pred, y)``.
+    - ``y_pred`` must have shape ``(batch_size, num_classes)``.
+    - ``y`` must have shape ``(batch_size,)`` or ``(batch_size, 1)``.
 
     Args:
         k: the k in “top-k”.
@@ -77,6 +79,10 @@ class TopKCategoricalAccuracy(Metric):
 
     .. versionchanged:: 0.5.1
         ``skip_unrolling`` argument is added.
+
+    .. versionchanged:: 0.6.0
+        ``k`` larger than the number of classes is clamped to the number of classes.
+        Invalid ``k`` and invalid input shapes raise ``ValueError``.
     """
 
     _state_dict_all_req_keys = ("_num_correct", "_num_examples")
@@ -88,6 +94,8 @@ class TopKCategoricalAccuracy(Metric):
         device: str | torch.device = torch.device("cpu"),
         skip_unrolling: bool = False,
     ) -> None:
+        if k <= 0:
+            raise ValueError(f"k should be a positive integer, but given {k}")
         super().__init__(output_transform, device=device, skip_unrolling=skip_unrolling)
         self._k = k
 
@@ -99,8 +107,16 @@ class TopKCategoricalAccuracy(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
-        sorted_indices = torch.topk(y_pred, self._k, dim=1)[1]
-        expanded_y = y.view(-1, 1).expand(-1, self._k)
+        if y_pred.ndim != 2 or y.shape not in [(y_pred.shape[0],), (y_pred.shape[0], 1)]:
+            raise ValueError(
+                "y_pred should have shape (batch_size, num_classes) and y should have shape "
+                f"(batch_size,) or (batch_size, 1), but given y_pred {tuple(y_pred.shape)} "
+                f"and y {tuple(y.shape)}"
+            )
+
+        k = min(self._k, y_pred.shape[1])
+        sorted_indices = torch.topk(y_pred, k, dim=1)[1]
+        expanded_y = y.view(-1, 1).expand(-1, k)
         correct = torch.sum(torch.eq(sorted_indices, expanded_y), dim=1)
 
         self._num_correct += torch.sum(correct).to(self._device)
