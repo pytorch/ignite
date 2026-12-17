@@ -22,11 +22,14 @@ def test_validation_and_shapes():
 
     acc = TopKCategoricalAccuracy(k=2)
 
-    with pytest.raises(ValueError, match="y_pred should have 2 dimensions"):
+    with pytest.raises(ValueError, match="should have shape"):
         acc.update((torch.tensor([0.2, 0.8, 0.3, 0.9]), torch.tensor([0, 1, 0, 1])))
 
-    with pytest.raises(ValueError, match="y should have shape"):
+    with pytest.raises(ValueError, match="should have shape"):
         acc.update((torch.randn(4, 3), torch.randn(4, 2)))
+    
+    with pytest.raises(ValueError, match="should have shape"):
+        acc.update((torch.randn(4, 3), torch.tensor([0])))
 
     acc_large_k = TopKCategoricalAccuracy(k=5)
     acc_large_k.update((torch.tensor([[0.2, 0.8, 0.1], [0.9, 0.05, 0.05]]), torch.tensor([0, 2])))
