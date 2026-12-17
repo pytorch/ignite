@@ -13,6 +13,8 @@ class TopKCategoricalAccuracy(Metric):
     Calculates the top-k categorical accuracy.
 
     - ``update`` must receive output of the form ``(y_pred, y)``.
+    - ``y_pred`` must have shape ``(batch_size, num_classes)``.
+    - ``y`` must have shape ``(batch_size,)`` or ``(batch_size, 1)``.
 
     Args:
         k: the k in “top-k”.
@@ -77,6 +79,10 @@ class TopKCategoricalAccuracy(Metric):
 
     .. versionchanged:: 0.5.1
         ``skip_unrolling`` argument is added.
+
+    .. versionchanged:: 0.6.0
+        ``k`` larger than the number of classes is clamped to the number of classes.
+        Invalid ``k`` and invalid input shapes raise ``ValueError``.
     """
 
     _state_dict_all_req_keys = ("_num_correct", "_num_examples")
@@ -101,14 +107,11 @@ class TopKCategoricalAccuracy(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
-        if y_pred.ndim != 2:
+        if y_pred.ndim != 2 or y.shape not in [(y_pred.shape[0],), (y_pred.shape[0], 1)]:
             raise ValueError(
-                f"y_pred should have 2 dimensions (batch_size, num_classes), "
-                f"but given {y_pred.ndim}D tensor with shape {tuple(y_pred.shape)}"
-            )
-        if not (y.ndim == 1 or (y.ndim == 2 and y.shape[1] == 1)):
-            raise ValueError(
-                f"y should have shape (batch_size,) or (batch_size, 1), but given shape {tuple(y.shape)}"
+                "y_pred should have shape (batch_size, num_classes) and y should have shape "
+                f"(batch_size,) or (batch_size, 1), but given y_pred {tuple(y_pred.shape)} "
+                f"and y {tuple(y.shape)}"
             )
 
         k = min(self._k, y_pred.shape[1])
