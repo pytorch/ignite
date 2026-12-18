@@ -264,3 +264,19 @@ def _test_distrib_xla_nprocs(index):
 def test_distrib_xla_nprocs(xmp_executor):
     n = int(os.environ["NUM_TPU_WORKERS"])
     xmp_executor(_test_distrib_xla_nprocs, args=(), nprocs=n)
+
+
+def test_fp16_overflow():
+    y_pred = torch.full((5000, 1), 20.0, dtype=torch.float16)
+    y = torch.ones((5000, 1), dtype=torch.float16)
+
+    mare = MeanAbsoluteRelativeError()
+    mare.update((y_pred, y))
+    res = mare.compute()
+
+    mare_ref = MeanAbsoluteRelativeError()
+    mare_ref.update((y_pred.to(torch.float64), y.to(torch.float64)))
+    expected = mare_ref.compute()
+
+    assert torch.isfinite(torch.tensor(res))
+    assert res == pytest.approx(expected)
