@@ -55,6 +55,9 @@ class PearsonCorrelation(_BaseRegression):
         .. testoutput::
 
             0.9768688678741455
+
+    .. versionchanged:: 0.5.6
+        Float16 and bfloat16 inputs are evaluated in float32 to avoid low-precision overflow.
     """
 
     def __init__(
@@ -87,6 +90,10 @@ class PearsonCorrelation(_BaseRegression):
 
     def _update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
+        if y_pred.dtype in (torch.float16, torch.bfloat16):
+            y_pred = y_pred.float()
+        if y.dtype in (torch.float16, torch.bfloat16):
+            y = y.float()
         self._sum_of_y_preds += y_pred.sum().to(self._device)
         self._sum_of_ys += y.sum().to(self._device)
         self._sum_of_y_pred_squares += y_pred.square().sum().to(self._device)
