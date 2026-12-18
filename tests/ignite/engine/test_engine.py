@@ -1472,6 +1472,26 @@ class TestEngine:
         assert isinstance(caught[0], ValueError)
         assert str(caught[0]) == "process function error"
 
+    def test_run_after_exception_returns_state(self):
+            attempts = 0
+
+            def process_fn(engine, batch):
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise RuntimeError("boom")
+                return batch
+
+            engine = Engine(process_fn)
+
+            with pytest.raises(RuntimeError, match="boom"):
+                engine.run([0, 1, 2], max_epochs=1)
+
+            state = engine.run([0, 1, 2], max_epochs=1)
+
+            assert isinstance(state, State)
+            assert state is engine.state
+
 
 @pytest.mark.parametrize(
     "interrupt_event, e, i",
