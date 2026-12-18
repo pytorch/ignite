@@ -91,6 +91,16 @@ def test_compute(criterion, available_device):
     assert_almost_equal(loss.compute(), expected_loss)  # average
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_low_precision_loss(dtype, available_device):
+    y_pred = torch.full((250_000, 1), 0.5, dtype=dtype, device=available_device)
+    y = torch.zeros_like(y_pred)
+
+    loss = Loss(nn.L1Loss(), device=available_device)
+    loss.update((y_pred, y))
+    assert loss.compute() == pytest.approx(0.5)
+
+
 def test_non_averaging_loss():
     loss = Loss(nn.NLLLoss(reduction="none"))
 
