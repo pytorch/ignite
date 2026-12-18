@@ -213,3 +213,18 @@ def _test_distrib_xla_nprocs(index):
 def test_distrib_xla_nprocs(xmp_executor):
     n = int(os.environ["NUM_TPU_WORKERS"])
     xmp_executor(_test_distrib_xla_nprocs, args=(), nprocs=n)
+
+
+def test_float16_overflow(available_device):
+    y_pred = torch.full((100000,), 10.0, dtype=torch.float16, device=available_device)
+    y = torch.full((100000,), 1.0, dtype=torch.float16, device=available_device)
+
+    m_fp16 = WaveHedgesDistance(device=available_device)
+    m_fp16.update((y_pred, y))
+
+    m_fp64 = WaveHedgesDistance(device=available_device)
+    m_fp64.update((y_pred.double(), y.double()))
+
+    res_fp16 = m_fp16.compute()
+    assert not torch.isinf(torch.tensor(res_fp16))
+    assert res_fp16 == pytest.approx(m_fp64.compute(), rel=1e-3)
