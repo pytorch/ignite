@@ -30,6 +30,27 @@ def test_invalid_shape():
         ent.update((y_pred, None))
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+@pytest.mark.parametrize("batch_size", [1, 2])
+def test_large_reduction_precision(dtype, batch_size, available_device):
+    if available_device == "mps" and dtype in (torch.bfloat16, torch.float64):
+        pytest.skip("These dtypes are not supported on all MPS versions.")
+    logits = torch.zeros(2, 16, 128, 128, dtype=dtype, device=available_device)
+    metric = Entropy(device=available_device)
+    for batch in logits.split(batch_size):
+        metric.update((batch, None))
+
+    assert metric.compute() == pytest.approx(np.log(16), rel=1e-6)
+
+
+def test_float64_logits_preserve_range():
+    logits = torch.tensor([[1e40, 0.0, -1e40]], dtype=torch.float64)
+    metric = Entropy()
+    metric.update((logits, None))
+
+    assert metric.compute() == 0.0
+
+
 @pytest.fixture(params=[item for item in range(4)])
 def test_case(request):
     return [

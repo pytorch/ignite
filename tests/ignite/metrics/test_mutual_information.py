@@ -34,6 +34,20 @@ def test_invalid_shape():
         mi.update((y_pred, None))
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_low_precision_inputs(dtype, available_device):
+    if available_device == "mps" and dtype == torch.bfloat16:
+        pytest.skip("These dtypes are not supported on all MPS versions.")
+    logits = torch.zeros(32768, 16, dtype=dtype)
+    logits[:16384, 0] = 2.0
+    logits[16384:, 1] = 2.0
+    expected = np_mutual_information(logits.cpu().double().numpy())
+    metric = MutualInformation(device=available_device)
+    metric.update((logits.to(available_device), None))
+
+    assert metric.compute() == pytest.approx(expected, rel=1e-5)
+
+
 @pytest.fixture(params=list(range(4)))
 def test_case(request):
     return [
