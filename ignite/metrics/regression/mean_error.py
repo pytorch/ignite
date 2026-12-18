@@ -53,6 +53,9 @@ class MeanError(_BaseRegression):
         .. testoutput::
 
             0.625...
+
+    .. versionchanged:: 0.5.6
+        Float16 and bfloat16 inputs are evaluated in float32 to avoid low-precision overflow.
     """
 
     _state_dict_all_req_keys = ("_sum_of_errors", "_num_examples")
@@ -64,6 +67,9 @@ class MeanError(_BaseRegression):
 
     def _update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
+        if y_pred.dtype in (torch.float16, torch.bfloat16):
+            y_pred, y = y_pred.float(), y.float()
+
         errors = y.view_as(y_pred) - y_pred
         self._sum_of_errors += torch.sum(errors).item()
         self._num_examples += y.shape[0]

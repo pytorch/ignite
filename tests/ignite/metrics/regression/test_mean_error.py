@@ -43,6 +43,18 @@ def test_mean_error(available_device):
         assert m.compute() == pytest.approx(expected)
 
 
+def test_low_precision_inputs(available_device):
+    # 4096 errors averaging 20 sum to 81920, above the float16 maximum (65504)
+    y_pred = torch.zeros(4096, dtype=torch.float16)
+    y = torch.linspace(0, 40, 4096).to(torch.float16)
+
+    m = MeanError(device=available_device)
+    m.update((y_pred.to(available_device), y.to(available_device)))
+
+    expected = torch.mean(y.double() - y_pred.double()).item()
+    assert m.compute() == pytest.approx(expected)
+
+
 @pytest.mark.parametrize("n_times", range(5))
 @pytest.mark.parametrize(
     "y_pred, y, batch_size",
