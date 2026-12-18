@@ -32,8 +32,10 @@ def test_case(request):
 
 
 @pytest.mark.parametrize("n_times", range(5))
-def test_compute(n_times, test_case: tuple[Tensor, Tensor, float, int], available_device):
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+def test_compute(n_times, test_case: tuple[Tensor, Tensor, float, int], available_device, dtype):
     y_pred, y, eps, batch_size = test_case
+    y_pred, y = y_pred.to(dtype), y.to(dtype)
 
     cos = CosineSimilarity(eps=eps, device=available_device)
     assert cos._device == torch.device(available_device)
@@ -47,16 +49,32 @@ def test_compute(n_times, test_case: tuple[Tensor, Tensor, float, int], availabl
     else:
         cos.update((y_pred, y))
 
-    y_norm = torch.clamp(torch.norm(y, dim=1, keepdim=True), min=eps)
-    y_pred_norm = torch.clamp(torch.norm(y_pred, dim=1, keepdim=True), min=eps)
+    y_ref, y_pred_ref = y.double(), y_pred.double()
+    y_norm = torch.clamp(torch.norm(y_ref, dim=1, keepdim=True), min=eps)
+    y_pred_norm = torch.clamp(torch.norm(y_pred_ref, dim=1, keepdim=True), min=eps)
 
-    cosine_sim = torch.sum((y / y_norm) * (y_pred / y_pred_norm), dim=1)
+    cosine_sim = torch.sum((y_ref / y_norm) * (y_pred_ref / y_pred_norm), dim=1)
     expected = cosine_sim.mean().item()
 
     result = cos.compute()
 
     assert isinstance(result, float)
     assert pytest.approx(expected, rel=2e-5) == result
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("batch_size", [1000, 70000])
+@pytest.mark.parametrize("expected", [-1.0, 0.0, 1.0])
+def test_compute_low_precision(dtype, batch_size, expected, available_device):
+    y_pred = torch.zeros((70000, 2), dtype=dtype)
+    y_pred[:, 0] = 1
+    y = y_pred * expected
+    cos = CosineSimilarity(device=available_device)
+
+    for start in range(0, len(y), batch_size):
+        cos.update((y_pred[start : start + batch_size], y[start : start + batch_size]))
+
+    assert cos.compute() == pytest.approx(expected, abs=1e-6)
 
 
 def test_accumulator_detached(available_device):
