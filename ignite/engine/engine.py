@@ -1372,7 +1372,6 @@ class Engine(Serializable):
 
         except BaseException as e:
             self._dataloader_iter = None
-            self._internal_run_generator = None
             self.logger.error(f"Engine run is terminating due to exception: {e}")
             self._handle_exception(e)
 
