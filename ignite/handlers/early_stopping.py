@@ -214,7 +214,7 @@ class EarlyStopping(Serializable, ResettableHandler):
         if self.threshold_mode == "abs":
             improvement_threshold = self.best_score + threshold
         else:
-            improvement_threshold = self.best_score * (1 + threshold)
+            improvement_threshold = self.best_score + abs(self.best_score)*threshold
 
         no_improvement = score <= improvement_threshold if self.mode == "max" else score >= improvement_threshold
 
