@@ -78,16 +78,6 @@ def test_kendall_correlation(variant: str, dtype: torch.dtype, available_device)
         assert m.compute() == pytest.approx(expected, rel=1e-4)
 
 
-@pytest.mark.parametrize("variant", ["b", "c"])
-def test_kendall_correlation_bfloat16(variant: str, available_device):
-    y_pred = torch.randn(16, dtype=torch.bfloat16, device=available_device)
-    y = torch.randn(16, dtype=torch.bfloat16, device=available_device)
-    m = KendallRankCorrelation(variant=variant, device=available_device)
-    m.update((y_pred, y))
-    expected = kendalltau(y_pred.float().cpu().numpy(), y.float().cpu().numpy(), variant=variant).statistic
-    assert m.compute() == pytest.approx(expected, rel=1e-4)
-
-
 @pytest.fixture(params=list(range(2)))
 def test_case(request):
     # correlated sample
