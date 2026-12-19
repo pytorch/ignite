@@ -61,7 +61,7 @@ def test_check_shape():
         mcc._check_shape((torch.rand(4, 3), torch.rand(4, 3, 1)))
 
 
-@pytest.fixture(params=range(4))
+@pytest.fixture(params=range(6))
 def test_data_binary(request):
     return [
         # Binary input data of shape (N,) or (N, 1)
@@ -70,6 +70,8 @@ def test_data_binary(request):
         # updated batches
         (torch.randint(0, 2, size=(50,)).long(), torch.randint(0, 2, size=(50,)).long(), 16),
         (torch.randint(0, 2, size=(50, 1)).long(), torch.randint(0, 2, size=(50, 1)).long(), 16),
+        (torch.randint(0, 2, size=(50,)).to(torch.bfloat16), torch.randint(0, 2, size=(50,)).to(torch.bfloat16), 16),
+        (torch.randint(0, 2, size=(50, 1)).to(torch.float16), torch.randint(0, 2, size=(50, 1)).to(torch.float16), 16),
     ][request.param]
 
 
@@ -88,8 +90,8 @@ def test_binary_input(n_times, test_data_binary, available_device):
     else:
         mcc.update((y_pred, y))
 
-    np_y = y.numpy().ravel()
-    np_y_pred = y_pred.numpy().ravel()
+    np_y = (y.float() if y.dtype == torch.bfloat16 else y).numpy().ravel()
+    np_y_pred = (y_pred.float() if y_pred.dtype == torch.bfloat16 else y_pred).numpy().ravel()
 
     assert isinstance(mcc.compute(), float)
     assert matthews_corrcoef(np_y, np_y_pred) == pytest.approx(mcc.compute())
@@ -120,16 +122,17 @@ def test_multiclass_input(n_times, test_data_multiclass, available_device):
     else:
         mcc.update((y_pred, y))
 
-    np_y = y.numpy().ravel()
-    np_y_pred = y_pred.numpy().ravel()
+    np_y = (y.float() if y.dtype == torch.bfloat16 else y).numpy().ravel()
+    np_y_pred = (y_pred.float() if y_pred.dtype == torch.bfloat16 else y_pred).numpy().ravel()
 
     assert isinstance(mcc.compute(), float)
     assert matthews_corrcoef(np_y, np_y_pred) == pytest.approx(mcc.compute())
 
 
-def test_integration(available_device):
-    y_pred = torch.tensor([1, 0, 1, 1])
-    y_true = torch.tensor([1, 1, 0, 1])
+@pytest.mark.parametrize("dtype", [torch.int64, torch.float16, torch.bfloat16])
+def test_integration(available_device, dtype):
+    y_pred = torch.tensor([1, 0, 1, 1], dtype=dtype)
+    y_true = torch.tensor([1, 1, 0, 1], dtype=dtype)
 
     def update_fn(engine, batch):
         return y_pred, y_true
@@ -140,4 +143,6 @@ def test_integration(available_device):
 
     state = evaluator.run([None], max_epochs=1)
 
-    assert state.metrics["mcc"] == pytest.approx(matthews_corrcoef(y_true.numpy(), y_pred.numpy()))
+    np_y_true = (y_true.float() if dtype == torch.bfloat16 else y_true).numpy()
+    np_y_pred = (y_pred.float() if dtype == torch.bfloat16 else y_pred).numpy()
+    assert state.metrics["mcc"] == pytest.approx(matthews_corrcoef(np_y_true, np_y_pred))

@@ -11,6 +11,10 @@ from ignite.metrics.epoch_metric import EpochMetric
 def precision_recall_curve_compute_fn(y_preds: torch.Tensor, y_targets: torch.Tensor) -> tuple[Any, Any, Any]:
     from sklearn.metrics import precision_recall_curve
 
+    if y_targets.dtype == torch.bfloat16:
+        y_targets = y_targets.float()
+    if y_preds.dtype == torch.bfloat16:
+        y_preds = y_preds.float()
     y_true = y_targets.cpu().numpy()
     y_pred = y_preds.cpu().numpy()
     return precision_recall_curve(y_true, y_pred)

@@ -32,12 +32,15 @@ def test_no_sklearn(mock_no_sklearn):
         RocCurve()
 
 
-def test_roc_curve(available_device):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_roc_curve(available_device, dtype):
     size = 100
-    y_pred = torch.rand(size, 1)
+    y_pred = torch.rand(size, 1, dtype=dtype)
     y = torch.randint(0, 2, size=(size,))
 
-    expected_fpr, expected_tpr, expected_thresholds = roc_curve(y, y_pred)
+    expected_fpr, expected_tpr, expected_thresholds = roc_curve(
+        y, y_pred.float() if dtype == torch.bfloat16 else y_pred
+    )
 
     roc_curve_metric = RocCurve(device=available_device)
 

@@ -26,14 +26,15 @@ def test_no_sklearn(mock_no_sklearn):
         pr_curve.compute()
 
 
-def test_precision_recall_curve(available_device):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_precision_recall_curve(available_device, dtype):
     size = 100
-    y_pred = torch.rand(size, 1, dtype=torch.float32, device=available_device)
-    y_true = torch.zeros(size, dtype=torch.float32, device=available_device)
+    y_pred = torch.rand(size, 1, dtype=dtype, device=available_device)
+    y_true = torch.zeros(size, dtype=dtype, device=available_device)
     y_true[size // 2 :] = 1.0
-    expected_precision, expected_recall, expected_thresholds = precision_recall_curve(
-        y_true.cpu().numpy(), y_pred.cpu().numpy()
-    )
+    np_y_true = (y_true.float() if dtype == torch.bfloat16 else y_true).cpu().numpy()
+    np_y_pred = (y_pred.float() if dtype == torch.bfloat16 else y_pred).cpu().numpy()
+    expected_precision, expected_recall, expected_thresholds = precision_recall_curve(np_y_true, np_y_pred)
 
     precision_recall_curve_metric = PrecisionRecallCurve(device=available_device)
     assert precision_recall_curve_metric._device == torch.device(available_device)
