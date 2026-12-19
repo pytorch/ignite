@@ -34,7 +34,7 @@ def test_wrong_y_shape():
 
 
 def test_wrong_y_pred_dtype():
-    with pytest.raises(TypeError, match="Input y_pred dtype should be float 16, 32 or 64, but given"):
+    with pytest.raises(TypeError, match="Input y_pred dtype should be float 16, 32, 64 or bfloat16, but given"):
         metric = KendallRankCorrelation()
         y_pred = torch.arange(3).unsqueeze(1).long()
         y = torch.arange(3).unsqueeze(1).float()
@@ -42,7 +42,7 @@ def test_wrong_y_pred_dtype():
 
 
 def test_wrong_y_dtype():
-    with pytest.raises(TypeError, match="Input y dtype should be float 16, 32 or 64, but given"):
+    with pytest.raises(TypeError, match="Input y dtype should be float 16, 32, 64 or bfloat16, but given"):
         metric = KendallRankCorrelation()
         y_pred = torch.arange(3).unsqueeze(1).float()
         y = torch.arange(3).unsqueeze(1).long()
@@ -55,9 +55,10 @@ def test_wrong_variant():
 
 
 @pytest.mark.parametrize("variant", ["b", "c"])
-def test_kendall_correlation(variant: str, available_device):
-    inputs = [torch.randn(4) for _ in range(4)]
-    ground_truth = torch.randn(4)
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_kendall_correlation(variant: str, dtype: torch.dtype, available_device):
+    inputs = [torch.randn(4, dtype=dtype) for _ in range(4)]
+    ground_truth = torch.randn(4, dtype=dtype)
 
     m = KendallRankCorrelation(variant=variant, device=available_device)
     assert m._device == torch.device(available_device)
@@ -70,8 +71,8 @@ def test_kendall_correlation(variant: str, available_device):
         all_preds.append(pred)
         all_targets.append(ground_truth)
 
-        concat_preds = torch.cat(all_preds).numpy()
-        concat_targets = torch.cat(all_targets).numpy()
+        concat_preds = torch.cat(all_preds).float().numpy()
+        concat_targets = torch.cat(all_targets).float().numpy()
 
         expected = kendalltau(concat_preds, concat_targets, variant=variant).statistic
         assert m.compute() == pytest.approx(expected, rel=1e-4)

@@ -35,7 +35,7 @@ def test_wrong_y_shape():
 
 
 def test_wrong_y_pred_dtype():
-    with pytest.raises(TypeError, match="Input y_pred dtype should be float 16, 32 or 64, but given"):
+    with pytest.raises(TypeError, match="Input y_pred dtype should be float 16, 32, 64 or bfloat16, but given"):
         metric = SpearmanRankCorrelation()
         y_pred = torch.arange(3).unsqueeze(1).long()
         y = torch.arange(3).unsqueeze(1).float()
@@ -43,18 +43,19 @@ def test_wrong_y_pred_dtype():
 
 
 def test_wrong_y_dtype():
-    with pytest.raises(TypeError, match="Input y dtype should be float 16, 32 or 64, but given"):
+    with pytest.raises(TypeError, match="Input y dtype should be float 16, 32, 64 or bfloat16, but given"):
         metric = SpearmanRankCorrelation()
         y_pred = torch.arange(3).unsqueeze(1).float()
         y = torch.arange(3).unsqueeze(1).long()
         metric.update((y_pred, y))
 
 
-def test_spearman_correlation(available_device):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_spearman_correlation(dtype: torch.dtype, available_device):
     torch.manual_seed(0)
 
-    inputs = [torch.randn(4) for _ in range(4)]
-    ground_truth = torch.randn(4)
+    inputs = [torch.randn(4, dtype=dtype) for _ in range(4)]
+    ground_truth = torch.randn(4, dtype=dtype)
 
     m = SpearmanRankCorrelation(device=available_device)
     assert m._device == torch.device(available_device)
@@ -67,8 +68,8 @@ def test_spearman_correlation(available_device):
         all_preds.append(x)
         all_targets.append(ground_truth)
 
-        pred_cat = torch.cat(all_preds).numpy()
-        target_cat = torch.cat(all_targets).numpy()
+        pred_cat = torch.cat(all_preds).float().numpy()
+        target_cat = torch.cat(all_targets).float().numpy()
         expected = spearmanr(pred_cat, target_cat).statistic
         assert m.compute() == pytest.approx(expected, rel=1e-4)
 
