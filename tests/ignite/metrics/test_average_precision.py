@@ -63,7 +63,7 @@ def test_check_shape():
         ap._check_shape((torch.rand(4, 3), torch.rand(4, 3, 1)))
 
 
-@pytest.fixture(params=range(8))
+@pytest.fixture(params=range(10))
 def test_data_binary_and_multilabel(request):
     return [
         # Binary input data of shape (N,) or (N, 1)
@@ -72,12 +72,14 @@ def test_data_binary_and_multilabel(request):
         # updated batches
         (torch.randint(0, 2, size=(50,)).long(), torch.randint(0, 2, size=(50,)).long(), 16),
         (torch.randint(0, 2, size=(50, 1)).long(), torch.randint(0, 2, size=(50, 1)).long(), 16),
+        (torch.rand(size=(50,), dtype=torch.bfloat16), torch.randint(0, 2, size=(50,)).to(torch.bfloat16), 16),
         # Binary input data of shape (N, L)
         (torch.randint(0, 2, size=(50, 4)).long(), torch.randint(0, 2, size=(50, 4)).long(), 1),
         (torch.randint(0, 2, size=(50, 7)).long(), torch.randint(0, 2, size=(50, 7)).long(), 1),
         # updated batches
         (torch.randint(0, 2, size=(50, 4)).long(), torch.randint(0, 2, size=(50, 4)).long(), 16),
         (torch.randint(0, 2, size=(50, 7)).long(), torch.randint(0, 2, size=(50, 7)).long(), 16),
+        (torch.rand(size=(50, 4), dtype=torch.bfloat16), torch.randint(0, 2, size=(50, 4)).long(), 16),
     ][request.param]
 
 
@@ -95,8 +97,8 @@ def test_binary_and_multilabel_inputs(n_times, available_device, test_data_binar
     else:
         ap.update((y_pred, y))
 
-    np_y = y.numpy()
-    np_y_pred = y_pred.numpy()
+    np_y = (y.float() if y.dtype == torch.bfloat16 else y).numpy()
+    np_y_pred = (y_pred.float() if y_pred.dtype == torch.bfloat16 else y_pred).numpy()
 
     res = ap.compute()
     assert isinstance(res, float)
@@ -133,8 +135,8 @@ def test_integration_binary_and_mulitlabel_inputs(
     assert ap_metric._device == torch.device(available_device)
     ap_metric.attach(engine, "ap")
 
-    np_y = y.numpy()
-    np_y_pred = y_pred.numpy()
+    np_y = (y.float() if y.dtype == torch.bfloat16 else y).numpy()
+    np_y_pred = (y_pred.float() if y_pred.dtype == torch.bfloat16 else y_pred).numpy()
 
     np_ap = average_precision_score(np_y, np_y_pred)
 

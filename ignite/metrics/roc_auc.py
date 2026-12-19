@@ -8,19 +8,25 @@ from ignite.exceptions import NotComputableError
 from ignite.metrics.epoch_metric import EpochMetric
 
 
+def _to_numpy(tensor: torch.Tensor) -> Any:
+    if tensor.dtype == torch.bfloat16:
+        tensor = tensor.float()
+    return tensor.cpu().numpy()
+
+
 def roc_auc_compute_fn(y_preds: torch.Tensor, y_targets: torch.Tensor) -> float:
     from sklearn.metrics import roc_auc_score
 
-    y_true = y_targets.cpu().numpy()
-    y_pred = y_preds.cpu().numpy()
+    y_true = _to_numpy(y_targets)
+    y_pred = _to_numpy(y_preds)
     return roc_auc_score(y_true, y_pred)
 
 
 def roc_auc_curve_compute_fn(y_preds: torch.Tensor, y_targets: torch.Tensor) -> tuple[Any, Any, Any]:
     from sklearn.metrics import roc_curve
 
-    y_true = y_targets.cpu().numpy()
-    y_pred = y_preds.cpu().numpy()
+    y_true = _to_numpy(y_targets)
+    y_pred = _to_numpy(y_preds)
     return roc_curve(y_true, y_pred)
 
 

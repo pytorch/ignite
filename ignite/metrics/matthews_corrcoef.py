@@ -18,6 +18,10 @@ def matthews_corrcoef_compute_fn(y_preds: torch.Tensor, y_targets: torch.Tensor)
             "Incoherent types between input y_pred and stored predictions: y_pred is 1D while y_target is 2D"
         )
 
+    if y_targets.dtype == torch.bfloat16:
+        y_targets = y_targets.float()
+    if y_preds.dtype == torch.bfloat16:
+        y_preds = y_preds.float()
     y_true = y_targets.cpu().numpy()
     y_pred = y_preds.cpu().numpy()
     return matthews_corrcoef(y_true, y_pred)

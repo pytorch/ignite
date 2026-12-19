@@ -8,6 +8,10 @@ from ignite.metrics.epoch_metric import EpochMetric
 def average_precision_compute_fn(y_preds: torch.Tensor, y_targets: torch.Tensor) -> float:
     from sklearn.metrics import average_precision_score
 
+    if y_targets.dtype == torch.bfloat16:
+        y_targets = y_targets.float()
+    if y_preds.dtype == torch.bfloat16:
+        y_preds = y_preds.float()
     y_true = y_targets.cpu().numpy()
     y_pred = y_preds.cpu().numpy()
     return average_precision_score(y_true, y_pred)
