@@ -50,11 +50,12 @@ def test_wrong_y_dtype():
         metric.update((y_pred, y))
 
 
-def test_spearman_correlation(available_device):
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+def test_spearman_correlation(dtype: torch.dtype, available_device):
     torch.manual_seed(0)
 
-    inputs = [torch.randn(4) for _ in range(4)]
-    ground_truth = torch.randn(4)
+    inputs = [torch.randn(4, dtype=dtype) for _ in range(4)]
+    ground_truth = torch.randn(4, dtype=dtype)
 
     m = SpearmanRankCorrelation(device=available_device)
     assert m._device == torch.device(available_device)
@@ -67,19 +68,10 @@ def test_spearman_correlation(available_device):
         all_preds.append(x)
         all_targets.append(ground_truth)
 
-        pred_cat = torch.cat(all_preds).numpy()
-        target_cat = torch.cat(all_targets).numpy()
+        pred_cat = torch.cat(all_preds).float().numpy()
+        target_cat = torch.cat(all_targets).float().numpy()
         expected = spearmanr(pred_cat, target_cat).statistic
         assert m.compute() == pytest.approx(expected, rel=1e-4)
-
-
-def test_spearman_correlation_bfloat16(available_device):
-    y_pred = torch.randn(16, dtype=torch.bfloat16, device=available_device)
-    y = torch.randn(16, dtype=torch.bfloat16, device=available_device)
-    m = SpearmanRankCorrelation(device=available_device)
-    m.update((y_pred, y))
-    expected = spearmanr(y_pred.float().cpu().numpy(), y.float().cpu().numpy()).statistic
-    assert m.compute() == pytest.approx(expected, rel=1e-4)
 
 
 @pytest.fixture(params=list(range(2)))

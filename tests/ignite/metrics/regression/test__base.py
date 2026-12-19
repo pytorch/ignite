@@ -8,19 +8,20 @@ import ignite.distributed as idist
 from ignite.metrics.regression._base import _BaseRegression, _torch_median
 
 
+class L1(_BaseRegression):
+    def reset(self):
+        self._sum_of_errors = 0.0
+
+    def _update(self, output):
+        y_pred, y = output
+        errors = torch.abs(y.view_as(y_pred) - y_pred)
+        self._sum_of_errors += torch.sum(errors).item()
+
+    def compute(self):
+        return self._sum_of_errors
+
+
 def test_base_regression_shapes():
-    class L1(_BaseRegression):
-        def reset(self):
-            self._sum_of_errors = 0.0
-
-        def _update(self, output):
-            y_pred, y = output
-            errors = torch.abs(y.view_as(y_pred) - y_pred)
-            self._sum_of_errors += torch.sum(errors).item()
-
-        def compute(self):
-            return self._sum_of_errors
-
     m = L1()
 
     with pytest.raises(ValueError, match=r"Input y_pred should have shape \(N,\) or \(N, 1\)"):
@@ -44,17 +45,6 @@ def test_base_regression_shapes():
 
 
 def test_base_regression_bfloat16(available_device):
-    class L1(_BaseRegression):
-        def reset(self):
-            self._sum_of_errors = 0.0
-
-        def _update(self, output):
-            y_pred, y = output
-            self._sum_of_errors += torch.sum(torch.abs(y.view_as(y_pred) - y_pred)).item()
-
-        def compute(self):
-            return self._sum_of_errors
-
     m = L1(device=available_device)
     y_pred = torch.tensor([1.0, 2.0, 3.0], dtype=torch.bfloat16, device=available_device)
     y = torch.tensor([1.5, 2.5, 3.5], dtype=torch.bfloat16, device=available_device)
