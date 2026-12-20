@@ -1,3 +1,4 @@
+import math
 import numbers
 import os
 import stat
@@ -7,6 +8,8 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping, MutableMapping
 from pathlib import Path
 from typing import Any, cast, NamedTuple
+import warnings
+
 
 import torch
 import torch.nn as nn
@@ -451,10 +454,13 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
+        existing = self._saved[0].priority
+        if math.isnan(existing):
+            return True
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
+            return new >= existing
         else:
-            return new > self._saved[0].priority
+            return new > existing
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -465,7 +471,7 @@ class Checkpoint(Serializable):
 
         if self.score_function is not None:
             priority = self.score_function(engine)
-            if not isinstance(priority, numbers.Number):
+            if not isinstance(priority, numbers.Real):
                 raise ValueError("Output of score_function should be a number")
         else:
             if global_step is None:
@@ -473,6 +479,10 @@ class Checkpoint(Serializable):
             priority = global_step
 
         priority = cast(int | float, priority)
+        if math.isnan(priority):
+            if self.n_saved is not None and self._saved:
+                return
+            warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         if self._check_lt_n_saved() or self._compare_fn(priority):
             priority_str = f"{priority}" if isinstance(priority, numbers.Integral) else f"{priority:.4f}"
 
@@ -516,7 +526,6 @@ class Checkpoint(Serializable):
 
             self._saved.append(Checkpoint.Item(priority, filename))
             self._saved.sort(key=lambda it: it[0])
-
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
                 checkpoint["checkpointer"] = self.state_dict()
