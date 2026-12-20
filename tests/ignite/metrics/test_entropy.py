@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from packaging.version import Version
 from scipy.special import softmax
 from scipy.stats import entropy as scipy_entropy
 
@@ -30,7 +31,15 @@ def test_invalid_shape():
         ent.update((y_pred, None))
 
 
-@pytest.fixture(params=[item for item in range(4)])
+def test_float64_logits_preserve_range():
+    logits = torch.tensor([[1e40, 0.0, -1e40]], dtype=torch.float64)
+    metric = Entropy()
+    metric.update((logits, None))
+
+    assert metric.compute() == 0.0
+
+
+@pytest.fixture(params=[0, 1, 2, 3, 6, 7])
 def test_case(request):
     return [
         (torch.randn((100, 10)), torch.randint(0, 10, size=[100]), 1),
@@ -41,15 +50,26 @@ def test_case(request):
         # image segmentation
         (torch.randn((100, 5, 32, 32)), torch.randint(0, 5, size=(100, 32, 32)), 16),
         (torch.randn((100, 5, 224, 224)), torch.randint(0, 5, size=(100, 224, 224)), 16),
+        # large reductions, with and without partitioning
+        (torch.zeros((4, 16, 64, 128)), torch.zeros(4), 2),
+        (torch.zeros((2, 16, 128, 128)), torch.zeros(2), 1),
     ][request.param]
 
 
-@pytest.mark.parametrize("n_times", range(5))
-def test_compute(n_times, test_case, available_device):
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+def test_compute(dtype, test_case, available_device):
+    if available_device == "mps":
+        if dtype == torch.float64:
+            pytest.skip("MPS does not support float64.")
+        if dtype == torch.bfloat16 and (
+            Version(torch.__version__) < Version("2.3") or not torch.backends.mps.is_macos_or_newer(14, 0)
+        ):
+            pytest.skip("MPS bfloat16 requires PyTorch >= 2.3 and macOS >= 14.")
     ent = Entropy(device=available_device)
     assert ent._device == torch.device(available_device)
 
     y_pred, y, batch_size = test_case
+    y_pred = y_pred.to(device=available_device, dtype=dtype)
 
     ent.reset()
     if batch_size > 1:
@@ -60,7 +80,7 @@ def test_compute(n_times, test_case, available_device):
     else:
         ent.update((y_pred, y))
 
-    np_res = np_entropy(y_pred.cpu().numpy())
+    np_res = np_entropy(y_pred.cpu().double().numpy())
 
     assert isinstance(ent.compute(), float)
     assert pytest.approx(ent.compute()) == np_res
