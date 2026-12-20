@@ -4,7 +4,8 @@ filelock
 pyrefly
 numpy
 pre-commit
-pytest
+# temporary fix, https://github.com/pytorch/ignite/pull/3932
+pytest==9.1.1
 pytest-cov
 pytest-order
 pytest-timeout
@@ -36,4 +37,5 @@ pandas
 gymnasium
 # temporary fix: E   AttributeError: module 'mpmath' has no attribute 'rational'
 mpmath<1.4
+numba>=0.67
 ranx
