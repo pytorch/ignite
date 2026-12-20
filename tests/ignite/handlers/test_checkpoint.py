@@ -105,6 +105,7 @@ def test_checkpoint_score_function_wrong_output():
     with pytest.raises(ValueError, match=r"Output of score_function should be a number"):
         checkpointer(trainer)
 
+
 @pytest.mark.parametrize(
     "n_saved,scores,expected_files,expect_warning",
     [
@@ -137,6 +138,7 @@ def test_checkpoint_nan_score_behavior(tmp_path, n_saved, scores, expected_files
         assert [w for w in caught if issubclass(w.category, UserWarning)] == []
 
     assert sorted(os.listdir(save_dir)) == sorted(expected_files)
+
 
 @pytest.mark.parametrize(
     "to_save, obj, name",
