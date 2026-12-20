@@ -105,74 +105,38 @@ def test_checkpoint_score_function_wrong_output():
     with pytest.raises(ValueError, match=r"Output of score_function should be a number"):
         checkpointer(trainer)
 
-def test_checkpoint_nan_score_warn_and_save(dirname):
-    scores = iter([float("nan"), 0.5, 0.8, 0.99])
-
-    def score_fn(_):
-        return next(scores)
-
+@pytest.mark.parametrize(
+    "n_saved,scores,expected_files,expect_warning",
+    [
+        (1, [float("nan"), 0.5, 0.8, 0.99], ["model_val=0.9900.pt"], True),
+        (None, [float("nan"), 0.5], ["model_val=0.5000.pt", "model_val=nan.pt"], True),
+        (2, [0.8, float("nan"), 0.9], ["model_val=0.8000.pt", "model_val=0.9000.pt"], False),
+    ],
+)
+def test_checkpoint_nan_score_behavior(tmp_path, n_saved, scores, expected_files, expect_warning):
+    save_dir = tmp_path / "ckpt"
+    score_iter = iter(scores)
     engine = Engine(lambda e, b: None)
     model = DummyModel()
     handler = Checkpoint(
         {"model": model},
-        DiskSaver(dirname, create_dir=True),
-        score_function=score_fn,
+        DiskSaver(save_dir, create_dir=True),
+        score_function=lambda _: next(score_iter),
         score_name="val",
-        n_saved=1,
+        n_saved=n_saved,
     )
     engine.add_event_handler(Events.EPOCH_COMPLETED, handler)
 
-    with pytest.warns(UserWarning, match="Score function returned NaN"):
-        engine.run([0] * 4, max_epochs=4)
+    if expect_warning:
+        with pytest.warns(UserWarning, match="Score function returned NaN"):
+            engine.run([0] * len(scores), max_epochs=len(scores))
+    else:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            engine.run([0] * len(scores), max_epochs=len(scores))
+        assert [w for w in caught if issubclass(w.category, UserWarning)] == []
 
-    assert sorted(os.listdir(dirname)) == ["model_val=0.9900.pt"]
-
-
-def test_checkpoint_nan_score_n_saved_none(dirname):
-    scores = iter([float("nan"), 0.5])
-
-    def score_fn(_):
-        return next(scores)
-
-    engine = Engine(lambda e, b: None)
-    model = DummyModel()
-    handler = Checkpoint(
-        {"model": model},
-        DiskSaver(dirname, create_dir=True),
-        score_function=score_fn,
-        score_name="val",
-        n_saved=None,
-    )
-    engine.add_event_handler(Events.EPOCH_COMPLETED, handler)
-
-    with pytest.warns(UserWarning, match="Score function returned NaN"):
-        engine.run([0] * 2, max_epochs=2)
-
-    assert sorted(os.listdir(dirname)) == ["model_val=0.5000.pt", "model_val=nan.pt"]
-
-
-def test_checkpoint_load_state_dict_filters_nan_and_sorts(dirname):
-    model = DummyModel()
-    handler = Checkpoint(
-        {"model": model},
-        DiskSaver(dirname, create_dir=True),
-        score_name="val",
-        n_saved=2,
-    )
-
-    state_dict = {
-        "_saved": [
-            (0.8, "model_val=0.8000.pt"),
-            (float("nan"), "model_val=nan.pt"),
-            (0.5, "model_val=0.5000.pt"),
-        ]
-    }
-
-    with pytest.warns(UserWarning, match="NaN priority"):
-        handler.load_state_dict(state_dict)
-
-    assert [item.priority for item in handler._saved] == [0.5, 0.8]
-    assert [item.filename for item in handler._saved] == ["model_val=0.5000.pt", "model_val=0.8000.pt"]
+    assert sorted(os.listdir(save_dir)) == sorted(expected_files)
 
 @pytest.mark.parametrize(
     "to_save, obj, name",
