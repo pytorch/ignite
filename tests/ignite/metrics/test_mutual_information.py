@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import torch
+from packaging.version import Version
 from scipy.special import softmax
 from scipy.stats import entropy
 from torch import Tensor
@@ -34,22 +35,13 @@ def test_invalid_shape():
         mi.update((y_pred, None))
 
 
-@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
-def test_low_precision_inputs(dtype, available_device):
-    if available_device == "mps" and dtype == torch.bfloat16:
-        pytest.skip("These dtypes are not supported on all MPS versions.")
-    logits = torch.zeros(32768, 16, dtype=dtype)
-    logits[:16384, 0] = 2.0
-    logits[16384:, 1] = 2.0
-    expected = np_mutual_information(logits.cpu().double().numpy())
-    metric = MutualInformation(device=available_device)
-    metric.update((logits.to(available_device), None))
-
-    assert metric.compute() == pytest.approx(expected, rel=1e-5)
-
-
-@pytest.fixture(params=list(range(4)))
+@pytest.fixture(params=[0, 1, 2, 3, 6])
 def test_case(request):
+    if request.param == 6:
+        logits = torch.zeros(32768, 16)
+        logits[:16384, 0] = 2.0
+        logits[16384:, 1] = 2.0
+        return logits, torch.zeros(32768), 1
     return [
         (torch.randn((100, 10)).float(), torch.randint(0, 10, size=[100]), 1),
         (torch.rand((100, 500)).float(), torch.randint(0, 500, size=[100]), 1),
@@ -62,12 +54,20 @@ def test_case(request):
     ][request.param]
 
 
-@pytest.mark.parametrize("n_times", range(5))
-def test_compute(n_times, test_case: tuple[Tensor, Tensor, int], available_device):
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16, torch.float32, torch.float64])
+def test_compute(dtype, test_case: tuple[Tensor, Tensor, int], available_device):
+    if available_device == "mps":
+        if dtype == torch.float64:
+            pytest.skip("MPS does not support float64.")
+        if dtype == torch.bfloat16 and (
+            Version(torch.__version__) < Version("2.3") or not torch.backends.mps.is_macos_or_newer(14, 0)
+        ):
+            pytest.skip("MPS bfloat16 requires PyTorch >= 2.3 and macOS >= 14.")
     mi = MutualInformation(device=available_device)
     assert mi._device == torch.device(available_device)
 
     y_pred, y, batch_size = test_case
+    y_pred = y_pred.to(device=available_device, dtype=dtype)
 
     mi.reset()
     if batch_size > 1:
@@ -78,7 +78,7 @@ def test_compute(n_times, test_case: tuple[Tensor, Tensor, int], available_devic
     else:
         mi.update((y_pred, y))
 
-    np_res = np_mutual_information(y_pred.numpy())
+    np_res = np_mutual_information(y_pred.cpu().double().numpy())
     res = mi.compute()
 
     assert isinstance(res, float)
