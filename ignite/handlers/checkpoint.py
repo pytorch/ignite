@@ -454,27 +454,13 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
-        if not self._saved:
-            return True
-        if self._is_nan_priority(new):
-            return False
         existing = self._saved[0].priority
-        if self._is_nan_priority(existing):
+        if math.isnan(existing):
             return True
         if self.greater_or_equal:
             return new >= existing
         else:
             return new > existing
-            
-    @staticmethod
-    def _is_nan_priority(priority: Any) -> bool:
-        if isinstance(priority, numbers.Integral):
-            return False
-        if isinstance(priority, numbers.Real):
-            return math.isnan(float(priority))
-        if isinstance(priority, torch.Tensor) and priority.ndim == 0:
-            return bool(torch.isnan(priority).item())
-        return False
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -485,18 +471,18 @@ class Checkpoint(Serializable):
 
         if self.score_function is not None:
             priority = self.score_function(engine)
-            if not isinstance(priority, numbers.Number):
+            if not isinstance(priority, numbers.Real):
                 raise ValueError("Output of score_function should be a number")
-            if self._is_nan_priority(priority):
-                if self.n_saved is not None and len(self._saved) > 0:
-                    return
-                warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         else:
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
             priority = global_step
 
         priority = cast(int | float, priority)
+        if math.isnan(priority):
+            if self.n_saved is not None and self._saved:
+                return
+            warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         if self._check_lt_n_saved() or self._compare_fn(priority):
             priority_str = f"{priority}" if isinstance(priority, numbers.Integral) else f"{priority:.4f}"
 
@@ -539,12 +525,7 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(
-                key=lambda it: (
-                    self._is_nan_priority(it.priority),
-                    0 if self._is_nan_priority(it.priority) else it.priority,
-                )
-            )
+            self._saved.sort(key=lambda it: it[0])
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
                 checkpoint["checkpointer"] = self.state_dict()
