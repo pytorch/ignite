@@ -1,4 +1,3 @@
-from decimal import Decimal
 import math
 import numbers
 import os
@@ -471,17 +470,10 @@ class Checkpoint(Serializable):
     def _is_nan_priority(priority: Any) -> bool:
         if isinstance(priority, numbers.Integral):
             return False
-        if isinstance(priority, Decimal):
-            return priority.is_nan()
         if isinstance(priority, numbers.Real):
             return math.isnan(float(priority))
         if isinstance(priority, torch.Tensor) and priority.ndim == 0:
             return bool(torch.isnan(priority).item())
-        if hasattr(priority, "ndim") and priority.ndim == 0:
-            try:
-                return bool(priority != priority)
-            except Exception:
-                return False
         return False
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
@@ -496,6 +488,8 @@ class Checkpoint(Serializable):
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
             if self._is_nan_priority(priority):
+                if self.n_saved is not None and len(self._saved) > 0:
+                    return
                 warnings.warn("Score function returned NaN; saving checkpoint anyway.", UserWarning)
         else:
             if global_step is None:
@@ -547,7 +541,7 @@ class Checkpoint(Serializable):
             self._saved.append(Checkpoint.Item(priority, filename))
             self._saved.sort(
                 key=lambda it: (
-                    not self._is_nan_priority(it.priority),
+                    self._is_nan_priority(it.priority),
                     0 if self._is_nan_priority(it.priority) else it.priority,
                 )
             )
@@ -815,21 +809,7 @@ class Checkpoint(Serializable):
             state_dict: a dict with "saved" key and list of ``(priority, filename)`` pairs as values.
         """
         super().load_state_dict(state_dict)
-        saved: list[Checkpoint.Item] = []
-        has_nan = False
-        for p, f in state_dict["_saved"]:
-            if self._is_nan_priority(p):
-                has_nan = True
-                continue
-            saved.append(Checkpoint.Item(p, f))
-
-        if has_nan:
-            warnings.warn("Loaded checkpoint state contains NaN priority; ignoring NaN entries.",
-                UserWarning,
-                stacklevel=2,
-            )
-        saved.sort(key=lambda it: it.priority)
-        self._saved = saved
+        self._saved = [Checkpoint.Item(p, f) for p, f in state_dict["_saved"]]
 
     @staticmethod
     def get_default_score_fn(metric_name: str, score_sign: float = 1.0) -> Callable:
