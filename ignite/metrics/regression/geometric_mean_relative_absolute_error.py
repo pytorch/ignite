@@ -100,8 +100,6 @@ class GeometricMeanRelativeAbsoluteError(_BaseRegression):
         _target_tensor = cast(torch.Tensor, idist.all_gather(_target_tensor))
 
         # Half-precision means can round onto a target and create a zero denominator.
-        if _prediction_tensor.dtype in (torch.float16, torch.bfloat16):
-            _prediction_tensor = _prediction_tensor.float()
         if _target_tensor.dtype in (torch.float16, torch.bfloat16):
             _target_tensor = _target_tensor.float()
 
