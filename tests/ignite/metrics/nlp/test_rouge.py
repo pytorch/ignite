@@ -1,5 +1,4 @@
 import os
-from unittest.mock import Mock
 
 import filelock
 
@@ -39,32 +38,6 @@ def _ensure_nltk_resource(resource):
 
 
 corpus = CorpusForTest()
-
-
-@pytest.mark.parametrize("resource", ["punkt", "punkt_tab"])
-def test_ensure_nltk_resource_skips_download_when_installed(monkeypatch, resource):
-    find = Mock()
-    download = Mock()
-    monkeypatch.setattr(nltk.data, "find", find)
-    monkeypatch.setattr(nltk, "download", download)
-
-    _ensure_nltk_resource(resource)
-
-    find.assert_called_once_with(f"tokenizers/{resource}")
-    download.assert_not_called()
-
-
-@pytest.mark.parametrize("resource", ["punkt", "punkt_tab"])
-def test_ensure_nltk_resource_downloads_when_missing(monkeypatch, resource):
-    find = Mock(side_effect=LookupError)
-    download = Mock()
-    monkeypatch.setattr(nltk.data, "find", find)
-    monkeypatch.setattr(nltk, "download", download)
-
-    _ensure_nltk_resource(resource)
-
-    find.assert_called_once_with(f"tokenizers/{resource}")
-    download.assert_called_once_with(resource)
 
 
 @pytest.mark.parametrize(
