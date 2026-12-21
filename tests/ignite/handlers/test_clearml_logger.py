@@ -716,6 +716,17 @@ def test_grads_hist_handler_whitelist(dummy_model_factory):
     assert mock_logger.grad_helper.add_histogram.call_count == 2
 
 
+# Disable ClearML background repo/package scanning (can block close() for up to 300s),
+# resource monitoring, stream capture, and arg parsing in unit tests.
+# NOTE: auto_connect_frameworks must be a dict; False does not disable detect_repository.
+_CLEARML_TEST_KWARGS = {
+    "auto_connect_frameworks": {"detect_repository": False},
+    "auto_resource_monitoring": False,
+    "auto_connect_streams": False,
+    "auto_connect_arg_parser": False,
+}
+
+
 def test_integration(dirname):
     n_epochs = 5
     data = list(range(50))
@@ -730,7 +741,7 @@ def test_integration(dirname):
 
     with pytest.warns(UserWarning, match="ClearMLSaver: running in bypass mode"):
         ClearMLLogger.set_bypass_mode(True)
-        logger = ClearMLLogger(output_uri=dirname)
+        logger = ClearMLLogger(output_uri=dirname, **_CLEARML_TEST_KWARGS)
 
         def dummy_handler(engine, logger, event_name):
             global_step = engine.state.get_event_attrib_value(event_name)
@@ -755,7 +766,7 @@ def test_integration_as_context_manager(dirname):
 
     with pytest.warns(UserWarning, match="ClearMLSaver: running in bypass mode"):
         ClearMLLogger.set_bypass_mode(True)
-        with ClearMLLogger(output_uri=dirname) as clearml_logger:
+        with ClearMLLogger(output_uri=dirname, **_CLEARML_TEST_KWARGS) as clearml_logger:
             trainer = Engine(update_fn)
 
             def dummy_handler(engine, logger, event_name):
@@ -772,7 +783,7 @@ def test_clearml_logger_getattr_method(dirname):
     with pytest.warns(UserWarning, match="ClearMLSaver: running in bypass mode"):
         ClearMLLogger.set_bypass_mode(True)
 
-        logger = ClearMLLogger(output_uri=dirname)
+        logger = ClearMLLogger(output_uri=dirname, **_CLEARML_TEST_KWARGS)
 
         # Create a mock clearml.Logger() object
         mock_logger = MagicMock()
@@ -793,7 +804,7 @@ def test_clearml_logger_get_task_bypass(dirname):
     with pytest.warns(UserWarning, match="ClearMLSaver: running in bypass mode"):
         ClearMLLogger.set_bypass_mode(True)
 
-        with ClearMLLogger(output_uri=dirname) as clearml_logger:
+        with ClearMLLogger(output_uri=dirname, **_CLEARML_TEST_KWARGS) as clearml_logger:
             task = clearml_logger.get_task()
             assert isinstance(task, clearml.Task)
             assert task == clearml.Task.current_task()

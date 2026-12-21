@@ -282,11 +282,20 @@ def test_setup_logging_migration_aliases():
 
 def test_setup_clearml_logging():
     handlers.clearml_logger.ClearMLLogger.set_bypass_mode(True)
+    # Disable ClearML background repo/package scanning (can block close() for up to 300s),
+    # resource monitoring, stream capture, and arg parsing in unit tests.
+    # NOTE: auto_connect_frameworks must be a dict; False does not disable detect_repository.
+    clearml_kwargs = {
+        "auto_connect_frameworks": {"detect_repository": False},
+        "auto_resource_monitoring": False,
+        "auto_connect_streams": False,
+        "auto_connect_arg_parser": False,
+    }
 
     with pytest.warns(UserWarning, match=r"running in bypass mode"):
         clearml_logger = _test_setup_logging(
             setup_logging_fn=setup_clearml_logging,
-            kwargs_dict={},
+            kwargs_dict=dict(clearml_kwargs),
             output_handler_cls=handlers.clearml_logger.OutputHandler,
             opt_params_handler_cls=handlers.clearml_logger.OptimizerParamsHandler,
             with_eval=False,
@@ -295,7 +304,7 @@ def test_setup_clearml_logging():
         clearml_logger.close()
         clearml_logger = _test_setup_logging(
             setup_logging_fn=setup_clearml_logging,
-            kwargs_dict={},
+            kwargs_dict=dict(clearml_kwargs),
             output_handler_cls=handlers.clearml_logger.OutputHandler,
             opt_params_handler_cls=handlers.clearml_logger.OptimizerParamsHandler,
             with_eval=True,
@@ -304,7 +313,7 @@ def test_setup_clearml_logging():
         clearml_logger.close()
         clearml_logger = _test_setup_logging(
             setup_logging_fn=setup_trains_logging,
-            kwargs_dict={},
+            kwargs_dict=dict(clearml_kwargs),
             output_handler_cls=handlers.clearml_logger.OutputHandler,
             opt_params_handler_cls=handlers.clearml_logger.OptimizerParamsHandler,
             with_eval=True,
@@ -315,7 +324,7 @@ def test_setup_clearml_logging():
     with pytest.warns(UserWarning, match="setup_trains_logging was renamed to setup_clearml_logging"):
         clearml_logger = _test_setup_logging(
             setup_logging_fn=setup_trains_logging,
-            kwargs_dict={},
+            kwargs_dict=dict(clearml_kwargs),
             output_handler_cls=handlers.clearml_logger.OutputHandler,
             opt_params_handler_cls=handlers.clearml_logger.OptimizerParamsHandler,
             with_eval=True,
