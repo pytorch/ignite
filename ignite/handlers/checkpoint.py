@@ -1,4 +1,7 @@
+import math 
+import decimal 
 import numbers
+import warnings
 import os
 import stat
 import tempfile
@@ -83,6 +86,16 @@ class BaseSaveHandler(metaclass=ABCMeta):
 
 
 class Checkpoint(Serializable):
+    @staticmethod
+    def _priority_sort_key(priority: int | float) -> tuple[bool, int | float]:
+        if isinstance(priority, numbers.Integral):
+            return (True, priority)
+        if isinstance(priority, decimal.Decimal):
+            is_nan = priority.is_nan()
+            return (not is_nan, 0 if is_nan else priority)
+        if isinstance(priority, numbers.Real) and math.isnan(priority):
+            return (False, 0)
+        return (True, priority)
     """Checkpoint handler can be used to periodically save and load objects which have attribute
     ``state_dict/load_state_dict``. This class can use specific save handlers to store on the disk or a cloud
     storage, etc. The Checkpoint handler (if used with :class:`~ignite.handlers.DiskSaver`) also handles automatically
@@ -451,10 +464,11 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
+        new_key = self._priority_sort_key(new)
+        old_key = self._priority_sort_key(self._saved[0].priority)
         if self.greater_or_equal:
-            return new >= self._saved[0].priority
-        else:
-            return new > self._saved[0].priority
+            return new_key >= old_key
+        return new_key > old_key
 
     def __call__(self, engine: Engine, *args: Any, **kwargs: Any) -> None:
         if not engine.has_registered_events(CheckpointEvents.SAVED_CHECKPOINT):
@@ -467,6 +481,15 @@ class Checkpoint(Serializable):
             priority = self.score_function(engine)
             if not isinstance(priority, numbers.Number):
                 raise ValueError("Output of score_function should be a number")
+            is_nan = (
+                (isinstance(priority, decimal.Decimal) and priority.is_nan())
+                or (isinstance(priority, numbers.Real) and math.isnan(priority))
+            )
+            if is_nan:
+                warnings.warn(
+                    "Score function returned NaN; saving checkpoint anyway.",
+                    UserWarning,
+                )
         else:
             if global_step is None:
                 global_step = engine.state.get_event_attrib_value(Events.ITERATION_COMPLETED)
@@ -515,7 +538,7 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
+            self._saved.sort(key=lambda item: self._priority_sort_key(item.priority))
 
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
