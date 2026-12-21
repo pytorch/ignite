@@ -1,4 +1,5 @@
 import os
+from unittest.mock import Mock
 
 import filelock
 
@@ -22,15 +23,48 @@ def download_nltk_punkt(tmp_path_factory):
         try:
             with filelock.FileLock(root_tmp_dir / "nltk_download.lock", timeout=0.2) as fn:
                 fn.acquire()
-                nltk.download("punkt")
-                nltk.download("punkt_tab")
+                _ensure_nltk_resource("punkt")
+                _ensure_nltk_resource("punkt_tab")
                 fn.release()
                 break
         except filelock._error.Timeout:
             pass
 
 
+def _ensure_nltk_resource(resource):
+    try:
+        nltk.data.find(f"tokenizers/{resource}")
+    except LookupError:
+        nltk.download(resource)
+
+
 corpus = CorpusForTest()
+
+
+@pytest.mark.parametrize("resource", ["punkt", "punkt_tab"])
+def test_ensure_nltk_resource_skips_download_when_installed(monkeypatch, resource):
+    find = Mock()
+    download = Mock()
+    monkeypatch.setattr(nltk.data, "find", find)
+    monkeypatch.setattr(nltk, "download", download)
+
+    _ensure_nltk_resource(resource)
+
+    find.assert_called_once_with(f"tokenizers/{resource}")
+    download.assert_not_called()
+
+
+@pytest.mark.parametrize("resource", ["punkt", "punkt_tab"])
+def test_ensure_nltk_resource_downloads_when_missing(monkeypatch, resource):
+    find = Mock(side_effect=LookupError)
+    download = Mock()
+    monkeypatch.setattr(nltk.data, "find", find)
+    monkeypatch.setattr(nltk, "download", download)
+
+    _ensure_nltk_resource(resource)
+
+    find.assert_called_once_with(f"tokenizers/{resource}")
+    download.assert_called_once_with(resource)
 
 
 @pytest.mark.parametrize(
