@@ -26,6 +26,7 @@ from ignite.engine import (
     create_supervised_trainer,
     supervised_evaluation_step,
     supervised_evaluation_step_amp,
+    supervised_training_step_amp,
     supervised_training_step_tpu,
 )
 from ignite.metrics import MeanSquaredError
@@ -686,6 +687,80 @@ def test_create_supervised_evaluator_on_cuda_amp():
 def test_create_supervised_evaluator_amp_error(mock_torch_cuda_amp_module):
     with pytest.raises(ImportError, match="Please install torch>=1.12.0 to use amp_mode='amp'."):
         _test_create_supervised_evaluator(amp_mode="amp")
+
+
+@pytest.mark.parametrize("device", [None, "cpu", "cuda", "cuda:0", torch.device("cuda")])
+def test_amp_steps_autocast_device_type_non_mps(device):
+    model = DummyModel()
+    x, y = torch.tensor([[1.0]]), torch.tensor([[2.0]])
+    prepare_batch = lambda batch, device, non_blocking: batch  # noqa: E731
+
+    with mock.patch("torch.amp.autocast") as autocast_mock:
+        optimizer = SGD(model.parameters(), 0.1)
+        step = supervised_training_step_amp(model, optimizer, mse_loss, device, prepare_batch=prepare_batch)
+        Engine(step).run([(x, y)])
+        autocast_mock.assert_called_once_with("cuda", enabled=True)
+
+    with mock.patch("torch.amp.autocast") as autocast_mock:
+        step = supervised_evaluation_step_amp(model, device, prepare_batch=prepare_batch)
+        Engine(step).run([(x, y)])
+        autocast_mock.assert_called_once_with("cuda", enabled=True)
+
+
+def test_amp_on_mps_unsupported_pytorch():
+    with mock.patch("torch.amp.autocast", side_effect=RuntimeError("unsupported autocast device_type 'mps'")):
+        with pytest.raises(ValueError, match="not supported by the installed version of PyTorch"):
+            supervised_evaluation_step_amp(DummyModel(), "mps")
+
+
+def test_apex_on_mps_error():
+    with pytest.raises(ValueError, match="amp_mode='apex' cannot be used with mps device."):
+        _check_arg(False, True, "apex", None)
+
+
+skip_if_no_mps_amp = pytest.mark.skipif(
+    not is_mps_available_and_functional() or Version(torch.__version__) < Version("2.5.0"),
+    reason="Skip if no MPS or < 2.5.0",
+)
+
+
+@skip_if_no_mps_amp
+@pytest.mark.parametrize("trainer_device", ["mps", "mps:0", torch.device("mps")])
+@pytest.mark.parametrize("gradient_accumulation_steps", [1, 3])
+@pytest.mark.parametrize("use_scaler", [False, True, "instance"])
+def test_create_supervised_trainer_on_mps_amp(trainer_device, gradient_accumulation_steps, use_scaler):
+    scaler = GradScaler("mps") if use_scaler == "instance" else use_scaler
+    model = DummyModel().to("mps")
+    model.fc.weight.data.fill_(1.0)
+    trainer = create_supervised_trainer(
+        model,
+        SGD(model.parameters(), 0.1),
+        mse_loss,
+        device=trainer_device,
+        amp_mode="amp",
+        scaler=scaler,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        output_transform=lambda x, y, y_pred, loss: y_pred.dtype,
+    )
+    data = [(torch.tensor([[1.0]]), torch.tensor([[2.0]]))] * 3
+
+    state = trainer.run(data)
+
+    assert state.output is torch.float16
+    assert model.fc.weight.item() > 1.0
+    if use_scaler is True:
+        assert state.scaler.is_enabled()
+
+
+@skip_if_no_mps_amp
+@pytest.mark.parametrize("evaluator_device", ["mps", "mps:0", torch.device("mps")])
+def test_create_supervised_evaluator_on_mps_amp(evaluator_device):
+    model = DummyModel().to("mps")
+    evaluator = create_supervised_evaluator(model, device=evaluator_device, amp_mode="amp")
+
+    state = evaluator.run([(torch.tensor([[1.0]]), torch.tensor([[2.0]]))])
+
+    assert state.output[0].dtype is torch.float16
 
 
 def test_create_supervised_evaluator_with_metrics():
