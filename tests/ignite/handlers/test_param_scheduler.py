@@ -1,3 +1,4 @@
+import io
 from packaging.version import Version
 from unittest.mock import MagicMock, patch
 
@@ -1527,3 +1528,42 @@ def test_batch_size_scheduler_state_dict():
     new_scheduler = BatchSizeScheduler(dataloader, scheduler_fn=lambda e: 10 + e * 10)
     new_scheduler.load_state_dict(sd)
     assert new_scheduler.event_index == 2
+
+
+@pytest.mark.parametrize(
+    "scheduler_cls, kwargs",
+    [
+        (StepLR, {"step_size": 2}),
+        (CosineAnnealingWarmRestarts, {"T_0": 5, "T_mult": 1}),
+    ],
+)
+def test_lr_scheduler_state_dict_serialization(scheduler_cls, kwargs):
+    t = torch.zeros([1], requires_grad=True)
+    optimizer = torch.optim.SGD([t], lr=0.1)
+    scheduler = LRScheduler(scheduler_cls(optimizer, **kwargs))
+
+    sd = scheduler.state_dict()
+    assert isinstance(sd["lr_scheduler"], dict)
+
+    buffer = io.BytesIO()
+    torch.save(sd, buffer)
+    buffer.seek(0)
+    loaded_sd = torch.load(buffer, weights_only=True)
+    assert isinstance(loaded_sd["lr_scheduler"], dict)
+
+    for _ in range(3):
+        scheduler(None)
+    sd_3 = scheduler.state_dict()
+    epoch_at_3 = scheduler.lr_scheduler.last_epoch
+    for _ in range(3):
+        scheduler(None)
+    assert scheduler.lr_scheduler.last_epoch != epoch_at_3
+    scheduler.load_state_dict(sd_3)
+    assert scheduler.lr_scheduler.last_epoch == epoch_at_3
+
+    opt_concat = torch.optim.SGD([t], lr=0.1)
+    scheds = [
+        LRScheduler(scheduler_cls(opt_concat, **kwargs)),
+        LRScheduler(StepLR(opt_concat, step_size=5, gamma=0.5)),
+    ]
+    assert len(ConcatScheduler.simulate_values(num_events=10, schedulers=scheds, durations=[5])) == 10
