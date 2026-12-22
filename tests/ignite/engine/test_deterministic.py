@@ -1,3 +1,4 @@
+import logging
 import os
 import random
 import sys
@@ -10,7 +11,7 @@ import torch
 import torch.nn as nn
 from packaging.version import Version
 from torch.optim import SGD
-from torch.utils.data import BatchSampler, DataLoader, RandomSampler
+from torch.utils.data import BatchSampler, DataLoader, IterableDataset, RandomSampler
 
 import ignite.distributed as idist
 from ignite.engine import Events
@@ -895,3 +896,58 @@ def test_state_dict():
     assert "max_epochs" in sd and sd["max_epochs"] is None
     assert "epoch_length" in sd and sd["epoch_length"] is None
     assert "rng_states" in sd and sd["rng_states"] is not None
+
+
+class _UnsizedIterableDataset(IterableDataset):
+    def __init__(self, n: int):
+        self.n = n
+
+    def __iter__(self):
+        return iter(range(self.n))
+
+
+class _SizedIterableDataset(_UnsizedIterableDataset):
+    def __len__(self) -> int:
+        return self.n
+
+
+@pytest.mark.parametrize("data_kind", ["list", "sized_iterable_dl", "unsized_iterable_dl"])
+def test_from_iteration_fresh_run_and_resume(caplog, data_kind):
+    def make_data():
+        if data_kind == "list":
+            return [torch.tensor([0, 1]), torch.tensor([2, 3]), torch.tensor([4, 5])]
+        if data_kind == "sized_iterable_dl":
+            return DataLoader(_SizedIterableDataset(6), batch_size=2)
+        return DataLoader(_UnsizedIterableDataset(6), batch_size=2)
+
+    msg = "Resuming from iteration for provided data will fetch data until required iteration ..."
+
+    seen = []
+    engine = DeterministicEngine(lambda e, b: seen.append(b.tolist()))
+    with caplog.at_level(logging.INFO, logger=engine.logger.name):
+        engine.run(make_data(), max_epochs=1)
+        engine.run(make_data(), max_epochs=1)
+
+    assert seen == [[0, 1], [2, 3], [4, 5], [0, 1], [2, 3], [4, 5]]
+    assert msg not in caplog.text
+
+    caplog.clear()
+    resumed_mid = []
+    engine_mid = DeterministicEngine(lambda e, b: resumed_mid.append(b.tolist()))
+    engine_mid.load_state_dict({"iteration": 1, "max_epochs": 1, "epoch_length": 3, "rng_states": None})
+    with caplog.at_level(logging.INFO, logger=engine_mid.logger.name):
+        engine_mid.run(make_data())
+
+    assert resumed_mid == [[2, 3], [4, 5]]
+    assert msg in caplog.text
+
+    if data_kind != "unsized_iterable_dl":
+        caplog.clear()
+        resumed_boundary = []
+        engine_boundary = DeterministicEngine(lambda e, b: resumed_boundary.append(b.tolist()))
+        engine_boundary.load_state_dict({"iteration": 3, "max_epochs": 2, "epoch_length": 3, "rng_states": None})
+        with caplog.at_level(logging.INFO, logger=engine_boundary.logger.name):
+            engine_boundary.run(make_data())
+
+        assert resumed_boundary == [[0, 1], [2, 3], [4, 5]]
+        assert msg not in caplog.text

@@ -267,9 +267,11 @@ class DeterministicEngine(Engine):
                 # Probably we can do nothing with DataLoader built upon IterableDatasets
                 pass
 
-        self.logger.info("Resuming from iteration for provided data will fetch data until required iteration ...")
-        if hasattr(data, "__len__"):
-            iteration %= len(data)  # type: ignore[arg-type]
+        data_len = self._get_data_length(data)
+        if data_len is not None and data_len > 0:
+            iteration %= data_len
+        if iteration > 0:
+            self.logger.info("Resuming from iteration for provided data will fetch data until required iteration ...")
         # Synchronize dataflow from the beginning
         self._setup_seed(iteration=0)
         data_iter = iter(data)
