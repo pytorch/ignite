@@ -268,6 +268,8 @@ class DeterministicEngine(Engine):
                 pass
 
         data_len = self._get_data_length(data)
+        if data_len == 0:
+            raise ValueError("Input data has zero size. Please provide non-empty data")
         if data_len is not None and data_len > 0:
             iteration %= data_len
         if iteration > 0:
@@ -276,11 +278,16 @@ class DeterministicEngine(Engine):
         self._setup_seed(iteration=0)
         data_iter = iter(data)
         counter = 0
+        yielded = False
         while counter < iteration:
             try:
                 next(data_iter)
                 counter += 1
+                yielded = True
             except StopIteration:
+                if not yielded:
+                    raise ValueError("Input data has zero size. Please provide non-empty data")
+                yielded = False
                 data_iter = iter(data)
 
         return data_iter

@@ -941,13 +941,30 @@ def test_from_iteration_fresh_run_and_resume(caplog, data_kind):
     assert resumed_mid == [[2, 3], [4, 5]]
     assert msg in caplog.text
 
-    if data_kind != "unsized_iterable_dl":
-        caplog.clear()
-        resumed_boundary = []
-        engine_boundary = DeterministicEngine(lambda e, b: resumed_boundary.append(b.tolist()))
-        engine_boundary.load_state_dict({"iteration": 3, "max_epochs": 2, "epoch_length": 3, "rng_states": None})
-        with caplog.at_level(logging.INFO, logger=engine_boundary.logger.name):
-            engine_boundary.run(make_data())
+    caplog.clear()
+    resumed_boundary = []
+    engine_boundary = DeterministicEngine(lambda e, b: resumed_boundary.append(b.tolist()))
+    engine_boundary.load_state_dict({"iteration": 3, "max_epochs": 2, "epoch_length": 3, "rng_states": None})
+    with caplog.at_level(logging.INFO, logger=engine_boundary.logger.name):
+        engine_boundary.run(make_data())
 
-        assert resumed_boundary == [[0, 1], [2, 3], [4, 5]]
+    assert resumed_boundary == [[0, 1], [2, 3], [4, 5]]
+    if data_kind == "unsized_iterable_dl":
+        assert msg in caplog.text
+    else:
         assert msg not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        DataLoader(_UnsizedIterableDataset(0), batch_size=2),
+        iter([]),
+    ],
+)
+def test_from_iteration_empty_data_raises(data):
+    engine = DeterministicEngine(lambda e, b: None)
+    engine.load_state_dict({"iteration": 1, "max_epochs": 1, "epoch_length": 3, "rng_states": None})
+    with pytest.raises(ValueError, match="Input data has zero size"):
+        engine.run(data)
