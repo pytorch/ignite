@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         from torch.cuda.amp import GradScaler
 
 import torch
+from packaging.version import Version
 
 import ignite.distributed as idist
 from ignite.engine.deterministic import DeterministicEngine
@@ -53,6 +54,20 @@ def _prepare_batch(
         convert_tensor(x, device=device, non_blocking=non_blocking),
         convert_tensor(y, device=device, non_blocking=non_blocking),
     )
+
+
+def _get_autocast_device_type(device: str | torch.device | None) -> str:
+    """Return the ``device_type`` to pass to ``torch.amp.autocast``."""
+    if device is None or torch.device(device).type != "mps":
+        return "cuda"
+
+    from torch.amp import autocast
+
+    try:
+        autocast("mps")
+    except RuntimeError as e:
+        raise ValueError("amp_mode='amp' on mps device is not supported by the installed version of PyTorch.") from e
+    return "mps"
 
 
 def supervised_training_step(
@@ -209,12 +224,14 @@ def supervised_training_step_amp(
             "No gradient accumulation if the value set to one (default)."
         )
 
+    autocast_device_type = _get_autocast_device_type(device)
+
     def update(engine: Engine, batch: Sequence[torch.Tensor]) -> Any | tuple[torch.Tensor]:
         if (engine.state.iteration - 1) % gradient_accumulation_steps == 0:
             optimizer.zero_grad()
         model.train()
         x, y = prepare_batch(batch, device=device, non_blocking=non_blocking)
-        with autocast("cuda", enabled=True):
+        with autocast(autocast_device_type, enabled=True):
             output = model_fn(model, x)
             y_pred = model_transform(output)
             loss = loss_fn(y_pred, y)
@@ -410,8 +427,10 @@ def _check_arg(
     on_tpu: bool, on_mps: bool, amp_mode: str | None, scaler: bool | GradScaler | None
 ) -> tuple[str | None, GradScaler | None]:
     """Checking tpu, mps, amp and GradScaler instance combinations."""
-    if on_mps and amp_mode:
-        raise ValueError("amp_mode cannot be used with mps device. Consider using amp_mode=None or device='cuda'.")
+    if on_mps and amp_mode and amp_mode != "amp":
+        raise ValueError(
+            f"amp_mode='{amp_mode}' cannot be used with mps device. Consider using amp_mode='amp' or None."
+        )
 
     if on_tpu and not idist.has_xla_support:
         raise RuntimeError("In order to run on TPU, please install PyTorch XLA")
@@ -422,12 +441,15 @@ def _check_arg(
     if scaler:
         if amp_mode != "amp":
             raise ValueError(f"scaler argument is {scaler}, but amp_mode is {amp_mode}. Consider using amp_mode='amp'.")
+        elif on_mps and Version(torch.__version__) < Version("2.8.0"):
+            # GradScaler.unscale_ uses float64, which mps does not support, before PyTorch 2.8
+            raise ValueError("scaler argument requires torch>=2.8.0 on mps device. Consider using scaler=False.")
         elif amp_mode == "amp" and isinstance(scaler, bool):
             try:
                 from torch.amp import GradScaler
             except ImportError:
                 raise ImportError("Please install torch>=2.3.1 to use scaler argument.")
-            scaler = GradScaler(enabled=True)
+            scaler = GradScaler("mps" if on_mps else "cuda", enabled=True)
 
     if on_tpu:
         return "tpu", None
@@ -477,7 +499,8 @@ def create_supervised_trainer(
             using `apex <https://nvidia.github.io/apex>`_ for ``apex``. (default: None)
         scaler: GradScaler instance for gradient scaling if `torch>=1.6.0`
             and ``amp_mode`` is ``amp``. If ``amp_mode`` is ``apex``, this argument will be ignored.
-            If True, will create default GradScaler. If GradScaler instance is passed, it will be used instead.
+            If True, will create a GradScaler for ``mps`` if ``device`` is ``mps``, otherwise for ``cuda``.
+            If GradScaler instance is passed, it will be used instead, e.g. ``torch.amp.GradScaler("mps")``.
             (default: False)
         gradient_accumulation_steps: Number of steps the gradients should be accumulated across.
             (default: 1 (means no gradient accumulation))
@@ -533,6 +556,7 @@ def create_supervised_trainer(
     Note:
         If ``scaler`` is True, GradScaler instance will be created internally and trainer state has attribute named
         ``scaler`` for that instance and can be used for saving and loading.
+        On mps device, ``scaler`` requires ``torch>=2.8.0``.
 
     Note:
         `engine.state.output` for this engine is defined by `output_transform` parameter and is the loss
@@ -567,6 +591,8 @@ def create_supervised_trainer(
         Added `model_fn` to customize model's application on the sample
     .. versionchanged:: 0.5.0
         Added support for ``mps`` device
+    .. versionchanged:: 0.6.0
+        Added support for ``amp_mode='amp'`` on ``mps`` device
     """
 
     device_type = device.type if isinstance(device, torch.device) else device
@@ -703,7 +729,7 @@ def supervised_evaluation_step_amp(
     model_fn: Callable[[torch.nn.Module, Any], Any] = lambda model, x: model(x),
 ) -> Callable:
     """
-    Factory function for supervised evaluation using ``torch.cuda.amp``.
+    Factory function for supervised evaluation using ``torch.amp``.
 
     Args:
         model: the model to train.
@@ -744,11 +770,13 @@ def supervised_evaluation_step_amp(
     except ImportError:
         raise ImportError("Please install torch>=1.12.0 to use amp_mode='amp'.")
 
+    autocast_device_type = _get_autocast_device_type(device)
+
     def evaluate_step(engine: Engine, batch: Sequence[torch.Tensor]) -> Any | tuple[torch.Tensor]:
         model.eval()
         with torch.no_grad():
             x, y = prepare_batch(batch, device=device, non_blocking=non_blocking)
-            with autocast("cuda", enabled=True):
+            with autocast(autocast_device_type, enabled=True):
                 output = model_fn(model, x)
                 y_pred = model_transform(output)
             return output_transform(x, y, y_pred)
@@ -785,7 +813,7 @@ def create_supervised_evaluator(
             to be assigned to engine's state.output after each iteration. Default is returning `(y_pred, y,)` which fits
             output expected by metrics. If you change it you should use `output_transform` in metrics.
         amp_mode: can be ``amp``, model will be casted to float16 using
-            `torch.cuda.amp <https://pytorch.org/docs/stable/amp.html>`_
+            `torch.amp <https://pytorch.org/docs/stable/amp.html>`_
         model_fn: the model function that receives `model` and `x`, and returns `y_pred`.
 
     Returns:
@@ -815,6 +843,8 @@ def create_supervised_evaluator(
         Added `model_fn` to customize model's application on the sample
     .. versionchanged:: 0.5.0
         Added support for ``mps`` device
+    .. versionchanged:: 0.6.0
+        Added support for ``amp_mode='amp'`` on ``mps`` device
     """
     device_type = device.type if isinstance(device, torch.device) else device
     on_tpu = "xla" in device_type if device_type is not None else False
