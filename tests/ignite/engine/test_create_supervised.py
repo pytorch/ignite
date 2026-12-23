@@ -718,6 +718,13 @@ def test_apex_on_mps_error():
         _check_arg(False, True, "apex", None)
 
 
+def test_scaler_on_mps_unsupported_pytorch():
+    with mock.patch("torch.__version__", "2.7.1"):
+        with pytest.raises(ValueError, match="scaler argument requires torch>=2.8.0 on mps device"):
+            _check_arg(False, True, "amp", True)
+        assert _check_arg(False, True, "amp", False) == ("amp", None)
+
+
 skip_if_no_mps_amp = pytest.mark.skipif(
     not is_mps_available_and_functional() or Version(torch.__version__) < Version("2.5.0"),
     reason="Skip if no MPS or < 2.5.0",
@@ -729,6 +736,8 @@ skip_if_no_mps_amp = pytest.mark.skipif(
 @pytest.mark.parametrize("gradient_accumulation_steps", [1, 3])
 @pytest.mark.parametrize("use_scaler", [False, True, "instance"])
 def test_create_supervised_trainer_on_mps_amp(trainer_device, gradient_accumulation_steps, use_scaler):
+    if use_scaler and Version(torch.__version__) < Version("2.8.0"):
+        pytest.skip("GradScaler on MPS requires torch >= 2.8.0")
     scaler = GradScaler("mps") if use_scaler == "instance" else use_scaler
     model = DummyModel().to("mps")
     model.fc.weight.data.fill_(1.0)

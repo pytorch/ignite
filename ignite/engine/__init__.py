@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         from torch.cuda.amp import GradScaler
 
 import torch
+from packaging.version import Version
 
 import ignite.distributed as idist
 from ignite.engine.deterministic import DeterministicEngine
@@ -440,6 +441,9 @@ def _check_arg(
     if scaler:
         if amp_mode != "amp":
             raise ValueError(f"scaler argument is {scaler}, but amp_mode is {amp_mode}. Consider using amp_mode='amp'.")
+        elif on_mps and Version(torch.__version__) < Version("2.8.0"):
+            # GradScaler.unscale_ uses float64, which mps does not support, before PyTorch 2.8
+            raise ValueError("scaler argument requires torch>=2.8.0 on mps device. Consider using scaler=False.")
         elif amp_mode == "amp" and isinstance(scaler, bool):
             try:
                 from torch.amp import GradScaler
@@ -552,6 +556,7 @@ def create_supervised_trainer(
     Note:
         If ``scaler`` is True, GradScaler instance will be created internally and trainer state has attribute named
         ``scaler`` for that instance and can be used for saving and loading.
+        On mps device, ``scaler`` requires ``torch>=2.8.0``.
 
     Note:
         `engine.state.output` for this engine is defined by `output_transform` parameter and is the loss
