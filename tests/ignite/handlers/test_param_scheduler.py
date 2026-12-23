@@ -1545,14 +1545,18 @@ def test_cosine_annealing_warm_restarts_wrapper_get_lr():
     with pytest.raises(ValueError, match=r"Expected non-negative epoch"):
         wrapper.get_lr(epoch=-1)
 
-    assert wrapper.get_lr(epoch=0) == [1.0]
-    assert wrapper.get_lr(epoch=10) == [1.0]
 
-    optimizer_mult = torch.optim.SGD([tensor], lr=1.0)
-    lr_scheduler_mult = CosineAnnealingWarmRestarts(optimizer_mult, T_0=10, T_mult=2, eta_min=0.0)
-    wrapper_mult = _CosineAnnealingWarmRestarts(lr_scheduler_mult)
-    assert wrapper_mult.get_lr(epoch=10) == [1.0]
+@pytest.mark.parametrize("t_mult, epoch", [(1, 5), (1, 15), (2, 20)])
+def test_cosine_annealing_warm_restarts_mid_cycle(t_mult, epoch):
+    from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
 
+    from ignite.handlers.param_scheduler import _CosineAnnealingWarmRestarts
+
+    optimizer = torch.optim.SGD([torch.zeros(1, requires_grad=True)], lr=1.0)
+    wrapper = _CosineAnnealingWarmRestarts(CosineAnnealingWarmRestarts(optimizer, T_0=10, T_mult=t_mult))
+
+    assert wrapper.get_lr(epoch=epoch) == pytest.approx([0.5])
+    assert wrapper.last_epoch == epoch
 
 def test_simulate_values_ignores_optimizer_and_save_history():
     tensor = torch.zeros([1], requires_grad=True)
@@ -1569,6 +1573,9 @@ def test_simulate_values_ignores_optimizer_and_save_history():
     )
     assert len(values) == 3
 
+    lrs = [v[1] for v in values]
+    assert lrs[0] == pytest.approx(1.0)  # follows start_value, not optimizer lr=0.1
+    assert lrs[0] > lrs[1] > lrs[2] > 0.0
 
 def test_batch_size_scheduler_additional_coverage():
     dataset = TensorDataset(torch.arange(100))
