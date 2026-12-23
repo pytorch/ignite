@@ -446,6 +446,45 @@ def test_create_supervised_trainer_apex_error():
         _test_create_supervised_trainer(amp_mode="apex")
 
 
+def test_create_supervised_trainer_on_cpu_amp():
+    model = DummyModel()
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+
+    trainer = create_supervised_trainer(
+        model,
+        optimizer,
+        mse_loss,
+        device="cpu",
+        amp_mode="amp",
+        output_transform=lambda x, y, y_pred, loss: y_pred.dtype,
+    )
+
+    x = torch.tensor([[1.0], [2.0]])
+    y = torch.tensor([[3.0], [5.0]])
+
+    state = trainer.run([(x, y)])
+
+    assert state.output == torch.bfloat16
+
+
+def test_create_supervised_evaluator_on_cpu_amp():
+    model = DummyModel()
+
+    evaluator = create_supervised_evaluator(
+        model,
+        device="cpu",
+        amp_mode="amp",
+        output_transform=lambda x, y, y_pred: y_pred.dtype,
+    )
+
+    x = torch.tensor([[1.0], [2.0]])
+    y = torch.tensor([[3.0], [5.0]])
+
+    state = evaluator.run([(x, y)])
+
+    assert state.output == torch.bfloat16
+
+
 @pytest.fixture
 def mock_torch_cuda_amp_module():
     with patch.dict(

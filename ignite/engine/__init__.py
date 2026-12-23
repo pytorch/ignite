@@ -55,6 +55,15 @@ def _prepare_batch(
     )
 
 
+def _get_autocast_device_type(device: str | torch.device | None) -> str:
+    """Return the device type to pass to torch.amp.autocast."""
+    if device is None:
+        return "cuda"
+
+    device_type = torch.device(device).type
+    return "cpu" if device_type == "cpu" else "cuda"
+
+
 def supervised_training_step(
     model: torch.nn.Module,
     optimizer: torch.optim.Optimizer,
@@ -209,12 +218,14 @@ def supervised_training_step_amp(
             "No gradient accumulation if the value set to one (default)."
         )
 
+    autocast_device_type = _get_autocast_device_type(device)
+
     def update(engine: Engine, batch: Sequence[torch.Tensor]) -> Any | tuple[torch.Tensor]:
         if (engine.state.iteration - 1) % gradient_accumulation_steps == 0:
             optimizer.zero_grad()
         model.train()
         x, y = prepare_batch(batch, device=device, non_blocking=non_blocking)
-        with autocast("cuda", enabled=True):
+        with autocast(autocast_device_type, enabled=True):
             output = model_fn(model, x)
             y_pred = model_transform(output)
             loss = loss_fn(y_pred, y)
@@ -744,11 +755,13 @@ def supervised_evaluation_step_amp(
     except ImportError:
         raise ImportError("Please install torch>=1.12.0 to use amp_mode='amp'.")
 
+    autocast_device_type = _get_autocast_device_type(device)
+
     def evaluate_step(engine: Engine, batch: Sequence[torch.Tensor]) -> Any | tuple[torch.Tensor]:
         model.eval()
         with torch.no_grad():
             x, y = prepare_batch(batch, device=device, non_blocking=non_blocking)
-            with autocast("cuda", enabled=True):
+            with autocast(autocast_device_type, enabled=True):
                 output = model_fn(model, x)
                 y_pred = model_transform(output)
             return output_transform(x, y, y_pred)
