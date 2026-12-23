@@ -1527,3 +1527,62 @@ def test_batch_size_scheduler_state_dict():
     new_scheduler = BatchSizeScheduler(dataloader, scheduler_fn=lambda e: 10 + e * 10)
     new_scheduler.load_state_dict(sd)
     assert new_scheduler.event_index == 2
+
+
+def test_cosine_annealing_warm_restarts_wrapper_get_lr():
+    from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts
+
+    from ignite.handlers.param_scheduler import _CosineAnnealingWarmRestarts
+
+    tensor = torch.zeros([1], requires_grad=True)
+    optimizer = torch.optim.SGD([tensor], lr=1.0)
+
+    lr_scheduler = CosineAnnealingWarmRestarts(optimizer, T_0=10, T_mult=1, eta_min=0.0)
+    wrapper = _CosineAnnealingWarmRestarts(lr_scheduler)
+    wrapper.last_epoch = -1
+    assert wrapper.get_lr() == [1.0]
+
+    with pytest.raises(ValueError, match=r"Expected non-negative epoch"):
+        wrapper.get_lr(epoch=-1)
+
+    assert wrapper.get_lr(epoch=0) == [1.0]
+    assert wrapper.get_lr(epoch=10) == [1.0]
+
+    optimizer_mult = torch.optim.SGD([tensor], lr=1.0)
+    lr_scheduler_mult = CosineAnnealingWarmRestarts(optimizer_mult, T_0=10, T_mult=2, eta_min=0.0)
+    wrapper_mult = _CosineAnnealingWarmRestarts(lr_scheduler_mult)
+    assert wrapper_mult.get_lr(epoch=10) == [1.0]
+
+
+def test_simulate_values_ignores_optimizer_and_save_history():
+    tensor = torch.zeros([1], requires_grad=True)
+    optimizer = torch.optim.SGD([tensor], lr=0.1)
+
+    values = CosineAnnealingScheduler.simulate_values(
+        num_events=3,
+        param_name="lr",
+        start_value=1.0,
+        end_value=0.0,
+        cycle_size=10,
+        optimizer=optimizer,
+        save_history=True,
+    )
+    assert len(values) == 3
+
+
+def test_batch_size_scheduler_additional_coverage():
+    dataset = TensorDataset(torch.arange(100))
+    dataloader_no_batch = DataLoader(dataset, batch_size=None)
+
+    with pytest.raises(ValueError, match=r"Argument dataloader should have a BatchSampler"):
+        BatchSizeScheduler(dataloader_no_batch, scheduler_fn=lambda e: 10)
+
+    with pytest.raises(ValueError, match=r"Argument scheduler_kwargs must contain 'scheduler_fn'"):
+        BatchSizeScheduler.simulate_values(5)
+
+    dataloader = DataLoader(dataset, batch_size=10)
+    scheduler = BatchSizeScheduler(dataloader, scheduler_fn=lambda e: 10 + e * 10)
+    trainer = Engine(lambda engine, batch: None)
+    scheduler.attach(trainer)
+    trainer.run([0] * 20, max_epochs=2)
+    assert dataloader.batch_sampler.batch_size == 20
