@@ -126,23 +126,31 @@ class BasicTimeProfiler:
             if e not in self.events_to_ignore
         }
 
-        # Remove any stale internal handlers from a previous aborted run without mutating STARTED during iteration
-        for e, m in zip(self._events, self._fmethods):
-            if engine.has_event_handler(m, e):
-                engine.remove_event_handler(m, e)
-        for e, m in zip(self._events, self._lmethods):
-            if engine.has_event_handler(m, e):
-                engine.remove_event_handler(m, e)
+        # Remove stale internal handlers from a previous aborted run; update STARTED in-place so _fire_event sees it
+        self._detach_profiler_handlers(engine, remove_started=False)
+        started_handlers = engine._event_handlers[Events.STARTED]
+        first_idx = next(
+            (
+                idx
+                for idx, (h, _, _) in enumerate(started_handlers)
+                if engine._compare_handlers(self._as_first_started, h)
+            ),
+            0,
+        )
+        for idx in range(len(started_handlers) - 1, first_idx, -1):
+            if engine._compare_handlers(self._as_last_started, started_handlers[idx][0]):
+                del started_handlers[idx]
 
         # Setup all other handlers:
-        if not engine.has_event_handler(self._as_last_started, Events.STARTED):
-            engine._event_handlers[Events.STARTED].append((self._as_last_started, (engine,), {}))
+        started_handlers.append((self._as_last_started, (engine,), {}))
 
         for e, m in zip(self._events, self._fmethods):
             engine._event_handlers[e].insert(0, (m, (engine,), {}))
 
         for e, m in zip(self._events, self._lmethods):
             engine._event_handlers[e].append((m, (engine,), {}))
+
+        engine.add_event_handler(Events.TERMINATE, self._on_terminate)
 
         # Let's go
         self._event_handlers_timer.reset()
@@ -213,17 +221,30 @@ class BasicTimeProfiler:
     def _as_first_completed(self, engine: Engine) -> None:
         self._event_handlers_timer.reset()
 
+    def _detach_profiler_handlers(self, engine: Engine, remove_started: bool = True) -> None:
+        if remove_started and engine.has_event_handler(self._as_last_started, Events.STARTED):
+            engine.remove_event_handler(self._as_last_started, Events.STARTED)
+
+        for e, m in zip(self._events, self._fmethods):
+            if engine.has_event_handler(m, e):
+                engine.remove_event_handler(m, e)
+
+        for e, m in zip(self._events, self._lmethods):
+            if engine.has_event_handler(m, e):
+                engine.remove_event_handler(m, e)
+
+        if engine.has_event_handler(self._on_terminate, Events.TERMINATE):
+            engine.remove_event_handler(self._on_terminate, Events.TERMINATE)
+
+    def _on_terminate(self, engine: Engine) -> None:
+        if engine.should_terminate == "skip_completed":
+            self._detach_profiler_handlers(engine)
+
     def _as_last_completed(self, engine: Engine) -> None:
         self.event_handlers_times[Events.COMPLETED][0] = self._event_handlers_timer.value()
 
         # Remove added handlers:
-        engine.remove_event_handler(self._as_last_started, Events.STARTED)
-
-        for e, m in zip(self._events, self._fmethods):
-            engine.remove_event_handler(m, e)
-
-        for e, m in zip(self._events, self._lmethods):
-            engine.remove_event_handler(m, e)
+        self._detach_profiler_handlers(engine)
 
     def attach(self, engine: Engine) -> None:
         """Attach BasicTimeProfiler to the given engine.
@@ -576,15 +597,19 @@ class HandlersTimeProfiler:
             (self._timeit_processing, Events.ITERATION_COMPLETED),
             (self._dataflow_timer.reset, Events.GET_BATCH_STARTED),
             (self._timeit_dataflow, Events.GET_BATCH_COMPLETED),
+            (self._detach_profiler_handlers, Events.COMPLETED),
+            (self._on_terminate, Events.TERMINATE),
         ):
             if engine.has_event_handler(handler, event):
                 engine.remove_event_handler(handler, event)
 
+    def _on_terminate(self, engine: Engine) -> None:
+        if engine.should_terminate == "skip_completed":
+            self._detach_profiler_handlers(engine)
+
     def _as_first_started(self, engine: Engine) -> None:
         # clean up any leftover wrappers or internal handlers from a previous run
         self._detach_profiler_handlers(engine)
-        if engine.has_event_handler(self._detach_profiler_handlers, Events.COMPLETED):
-            engine.remove_event_handler(self._detach_profiler_handlers, Events.COMPLETED)
 
         # wraps original handlers for profiling
 
@@ -614,6 +639,7 @@ class HandlersTimeProfiler:
 
         # revert back the wrapped handlers with original handlers at the end
         engine.add_event_handler(Events.COMPLETED, self._detach_profiler_handlers)
+        engine.add_event_handler(Events.TERMINATE, self._on_terminate)
 
     def attach(self, engine: Engine) -> None:
         """Attach HandlersTimeProfiler to the given engine.

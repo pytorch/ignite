@@ -984,31 +984,76 @@ def test_profilers_multiple_runs_and_skip_completed(dirname, profiler_cls):
         assert profiler.processing_times[2] == 0.0
     assert call_counts == {"iter": 5, "completed": 1}
 
-    # Add a COMPLETED handler dynamically between runs
+    # Internal wrappers and cleanup-sensitive handlers must already be detached after skip_completed=True
+    assert engine.has_event_handler(on_iter_completed, Events.ITERATION_COMPLETED)
+    assert engine.has_event_handler(on_completed, Events.COMPLETED)
+    if isinstance(profiler, BasicTimeProfiler):
+        assert not engine.has_event_handler(profiler._as_last_started, Events.STARTED)
+
+    # Add STARTED and COMPLETED handlers dynamically between runs
+    mid_started_calls = 0
     mid_completed_calls = 0
+
+    @engine.on(Events.STARTED)
+    def on_mid_started(_):
+        nonlocal mid_started_calls
+        mid_started_calls += 1
+        time.sleep(0.02)
 
     @engine.on(Events.COMPLETED)
     def on_mid_completed(_):
         nonlocal mid_completed_calls
         mid_completed_calls += 1
 
-    # Run 3: normal run after aborted run (must not duplicate internal wrappers/handlers)
+    # Run 3: normal run after aborted run (must not duplicate internal wrappers/handlers or misorder STARTED)
     engine.state._terminate_early = False
     engine.run(range(3), max_epochs=1)
     assert len(profiler.processing_times) == 3
     assert len(profiler.dataflow_times) == 3
     assert call_counts == {"iter": 8, "completed": 2}
+    assert mid_started_calls == 1
     assert mid_completed_calls == 1
 
     if isinstance(profiler, HandlersTimeProfiler):
+        start_times = profiler.event_handlers_times[Events.STARTED]
         iter_times = profiler.event_handlers_times[Events.ITERATION_COMPLETED]
         comp_times = profiler.event_handlers_times[Events.COMPLETED]
+        assert any(k.endswith("on_mid_started") and len(v) == 1 and v[0] >= 0.015 for k, v in start_times.items())
         assert any(k.endswith("on_iter_completed") and len(v) == 3 for k, v in iter_times.items())
         assert any(k.endswith("on_completed") and len(v) == 1 for k, v in comp_times.items())
         assert any(k.endswith("on_mid_completed") and len(v) == 1 for k, v in comp_times.items())
+    else:
+        assert any(name.endswith("on_mid_started") for name in profiler.event_handlers_names[Events.STARTED])
+        assert profiler.event_handlers_times[Events.STARTED][0].item() >= 0.015
 
     fp = dirname / f"{profiler_cls.__name__}_multi_run.csv"
     profiler.write_results(fp)
     with open(fp) as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 3
+
+
+def test_basic_profiler_started_order_after_exception():
+    def process_fn(engine, _):
+        if getattr(engine.state, "fail", False):
+            raise RuntimeError("boom")
+
+    engine = Engine(process_fn)
+    profiler = BasicTimeProfiler()
+    profiler.attach(engine)
+
+    engine.state.fail = True
+    with pytest.raises(RuntimeError, match="boom"):
+        engine.run(range(2), max_epochs=1)
+
+    # Reset engine state to start a fresh run and attach a STARTED handler after the aborted run
+    engine.state.fail = False
+    engine.state.max_epochs = None
+
+    @engine.on(Events.STARTED)
+    def delayed_started(_):
+        time.sleep(0.02)
+
+    engine.run(range(2), max_epochs=1)
+    assert any(name.endswith("delayed_started") for name in profiler.event_handlers_names[Events.STARTED])
+    assert profiler.event_handlers_times[Events.STARTED][0].item() >= 0.015
