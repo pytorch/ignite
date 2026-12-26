@@ -293,6 +293,43 @@ def test_checkpoint_with_score_function(to_save, obj, name):
     assert checkpointer.last_checkpoint == f"{name}_0.7800.pt"
 
 
+@pytest.mark.parametrize("greater_or_equal", [True, False])
+def test_checkpoint_nan_score(greater_or_equal):
+    save_handler = MagicMock(spec=BaseSaveHandler)
+    checkpointer = Checkpoint(
+        {"model": model},
+        save_handler=save_handler,
+        score_function=lambda e: e.state.score,
+        n_saved=2,
+        greater_or_equal=greater_or_equal,
+    )
+    trainer = Engine(lambda e, b: None)
+    for score in [float("nan"), 0.5, 0.8]:
+        trainer.state = State(epoch=1, iteration=1, score=score)
+        checkpointer(trainer)
+    assert save_handler.call_count == 3
+    assert [it.priority for it in checkpointer._saved] == [0.5, 0.8]
+    # A later NaN does not replace real scores.
+    trainer.state = State(epoch=1, iteration=1, score=float("nan"))
+    checkpointer(trainer)
+    assert save_handler.call_count == 3
+
+
+def test_checkpoint_repeated_nan_score_n_saved_none():
+    save_handler = MagicMock(spec=BaseSaveHandler)
+    checkpointer = Checkpoint(
+        {"model": model}, save_handler=save_handler, score_function=lambda e: e.state.score, n_saved=None
+    )
+    trainer = Engine(lambda e, b: None)
+    for _ in range(2):
+        trainer.state = State(epoch=1, iteration=1, score=float("nan"))
+        checkpointer(trainer)
+    # Same filename replaces the earlier NaN checkpoint instead of duplicating it.
+    assert save_handler.call_count == 2
+    assert len(checkpointer._saved) == 1
+    save_handler.remove.assert_called_with("model_nan.pt")
+
+
 def test_checkpoint_with_score_name_only():
     to_save = {"model": model}
     obj = model.state_dict()
