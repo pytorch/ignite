@@ -1,3 +1,4 @@
+import math
 import numbers
 import os
 import stat
@@ -451,6 +452,8 @@ class Checkpoint(Serializable):
         return len(self._saved) < self.n_saved + int(or_equal)
 
     def _compare_fn(self, new: int | float) -> bool:
+        if isinstance(self._saved[0].priority, float) and math.isnan(self._saved[0].priority):
+            return True
         if self.greater_or_equal:
             return new >= self._saved[0].priority
         else:
@@ -473,7 +476,12 @@ class Checkpoint(Serializable):
             priority = global_step
 
         priority = cast(int | float, priority)
-        if self._check_lt_n_saved() or self._compare_fn(priority):
+        # A NaN score is only saved when nothing is saved yet or all checkpoints are kept.
+        is_nan = isinstance(priority, float) and math.isnan(priority)
+        should_save = (not self._saved or self.n_saved is None) if is_nan else (
+            self._check_lt_n_saved() or self._compare_fn(priority)
+        )
+        if should_save:
             priority_str = f"{priority}" if isinstance(priority, numbers.Integral) else f"{priority:.4f}"
 
             checkpoint = self._setup_checkpoint()
@@ -515,7 +523,8 @@ class Checkpoint(Serializable):
                     self.save_handler.remove(item.filename)
 
             self._saved.append(Checkpoint.Item(priority, filename))
-            self._saved.sort(key=lambda it: it[0])
+            # NaN priorities sort first so they are evicted before real scores.
+            self._saved.sort(key=lambda it: (not (isinstance(it[0], float) and math.isnan(it[0])), it[0]))
 
             if self.include_self:
                 # Now that we've updated _saved, we can add our own state_dict.
