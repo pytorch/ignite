@@ -15,7 +15,8 @@ class TopKCategoricalAccuracy(Metric):
     - ``update`` must receive output of the form ``(y_pred, y)``.
 
     Args:
-        k: the k in “top-k”.
+        k: the positive integer k in “top-k”. ``y_pred`` must have shape ``(N, C)`` with ``k <= C``,
+            and ``y`` must contain one target per example.
         output_transform: a callable that is used to transform the
             :class:`~ignite.engine.engine.Engine`'s ``process_function``'s output into the
             form expected by the metric. This can be useful if, for example, you have a multi-output model and
@@ -88,6 +89,8 @@ class TopKCategoricalAccuracy(Metric):
         device: str | torch.device = torch.device("cpu"),
         skip_unrolling: bool = False,
     ) -> None:
+        if isinstance(k, bool) or not isinstance(k, int) or k <= 0:
+            raise ValueError(f"k must be a positive integer, but got {k!r}.")
         super().__init__(output_transform, device=device, skip_unrolling=skip_unrolling)
         self._k = k
 
@@ -99,6 +102,14 @@ class TopKCategoricalAccuracy(Metric):
     @reinit__is_reduced
     def update(self, output: Sequence[torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()
+        if y_pred.ndim != 2:
+            raise ValueError(f"y_pred must have shape (N, C), but got {tuple(y_pred.shape)}.")
+        if self._k > y_pred.shape[1]:
+            raise ValueError(f"k must be <= the number of classes ({y_pred.shape[1]}), but got {self._k}.")
+        if y.numel() != y_pred.shape[0]:
+            raise ValueError(
+                f"y must contain one target per example, but got {y.numel()} for {y_pred.shape[0]} examples."
+            )
         sorted_indices = torch.topk(y_pred, self._k, dim=1)[1]
         expanded_y = y.view(-1, 1).expand(-1, self._k)
         correct = torch.sum(torch.eq(sorted_indices, expanded_y), dim=1)

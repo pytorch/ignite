@@ -8,6 +8,42 @@ from ignite.exceptions import NotComputableError
 from ignite.metrics import TopKCategoricalAccuracy
 
 
+@pytest.mark.parametrize("k", [0, -1, True, False, 1.5, "2", None])
+def test_invalid_k(k):
+    with pytest.raises(ValueError, match="k must be a positive integer"):
+        TopKCategoricalAccuracy(k)
+
+
+@pytest.mark.parametrize("shape", [(), (4,), (2, 3, 4)])
+def test_invalid_prediction_shape(shape):
+    acc = TopKCategoricalAccuracy(1)
+    with pytest.raises(ValueError, match=r"y_pred must have shape \(N, C\)"):
+        acc.update((torch.zeros(shape), torch.tensor([0, 1, 0, 1])))
+
+
+def test_k_exceeds_classes():
+    acc = TopKCategoricalAccuracy(5)
+    with pytest.raises(ValueError, match="k must be <= the number of classes"):
+        acc.update((torch.zeros(4, 3), torch.tensor([0, 1, 2, 0])))
+
+
+@pytest.mark.parametrize("target", [torch.tensor([0]), torch.tensor([0, 1])])
+def test_invalid_target_count(target):
+    acc = TopKCategoricalAccuracy(2)
+    with pytest.raises(ValueError, match="y must contain one target per example"):
+        acc.update((torch.zeros(4, 3), target))
+
+
+@pytest.mark.parametrize("column_targets", [False, True])
+def test_target_shapes_and_all_classes(column_targets):
+    acc = TopKCategoricalAccuracy(3)
+    y = torch.tensor([0, 1, 2, 0])
+    if column_targets:
+        y = y.unsqueeze(1)
+    acc.update((torch.zeros(4, 3), y))
+    assert acc.compute() == 1.0
+
+
 def test_zero_div():
     acc = TopKCategoricalAccuracy(2)
     with pytest.raises(
