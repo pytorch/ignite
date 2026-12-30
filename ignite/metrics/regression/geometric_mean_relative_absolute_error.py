@@ -1,4 +1,4 @@
-from typing import cast
+from typing import cast, Mapping
 
 import torch
 
@@ -76,6 +76,12 @@ class GeometricMeanRelativeAbsoluteError(_BaseRegression):
     def reset(self) -> None:
         self._predictions: list[torch.Tensor] = []
         self._targets: list[torch.Tensor] = []
+
+    def _load_state_dict_per_rank(self, state_dict: Mapping) -> None:
+        # See EpochMetric: replace accumulator lists entirely to support resume after reset.
+        for attr_name in ("_predictions", "_targets"):
+            if attr_name in state_dict:
+                setattr(self, attr_name, list(state_dict[attr_name]))
 
     def _update(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output[0].detach(), output[1].detach()

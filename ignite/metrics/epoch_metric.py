@@ -1,6 +1,6 @@
 import warnings
 from collections.abc import Callable
-from typing import cast
+from typing import cast, Mapping
 
 import torch
 
@@ -94,6 +94,16 @@ class EpochMetric(Metric):
         self._predictions: list[torch.Tensor] = []
         self._targets: list[torch.Tensor] = []
         self._result: float | None = None
+
+    def _load_state_dict_per_rank(self, state_dict: Mapping) -> None:
+        # Accumulator lists are replaced entirely so that a metric can be
+        # resumed after reset() (empty lists) or after a different number of updates.
+        # The generic _tree_apply2 requires equal lengths and would raise otherwise.
+        for attr_name in ("_predictions", "_targets"):
+            if attr_name in state_dict:
+                setattr(self, attr_name, list(state_dict[attr_name]))
+        if "_result" in state_dict:
+            self._result = state_dict["_result"]
 
     def _check_shape(self, output: tuple[torch.Tensor, torch.Tensor]) -> None:
         y_pred, y = output
