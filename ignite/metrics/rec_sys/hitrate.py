@@ -49,7 +49,7 @@ class HitRate(Metric):
     Examples:
         To use with ``Engine`` and ``process_function``, simply attach the metric instance to the engine.
         The output of the engine's ``process_function`` needs to be in the format of
-        ``(y_pred, y)``. If not, ``output_tranform`` can be added
+        ``(y_pred, y)``. If not, ``output_transform`` can be added
         to the metric to transform the output into the form expected by the metric.
 
         For more information on how metric works with :class:`~ignite.engine.engine.Engine`, visit :ref:`attach-engine`.
@@ -121,6 +121,9 @@ class HitRate(Metric):
     .. versionadded:: 0.5.4
     .. versionchanged:: 0.5.4
         `top_k` now accepts a single positive integer in addition to a list of integers.
+
+    .. versionchanged:: 0.5.6
+        ``top_k`` values greater than the number of items no longer raise an error; all items are considered instead.
     """
 
     required_output_keys = ("y_pred", "y")
@@ -170,7 +173,7 @@ class HitRate(Metric):
         if y.shape[0] == 0:
             return
 
-        max_k = self.top_k[-1]
+        max_k = min(self.top_k[-1], y_pred.shape[-1])
         _, indices = torch.topk(y_pred, k=max_k, dim=-1)
 
         hits_at_max_k = torch.gather(y, dim=-1, index=indices)

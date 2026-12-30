@@ -4,7 +4,6 @@ from math import ceil
 from unittest.mock import patch
 
 import numpy as np
-from sklearn.utils.extmath import stable_cumsum
 
 np.float = float
 
@@ -836,8 +835,8 @@ def sklearn_precision_recall_curve_allowing_multiple_recalls_at_single_threshold
     y_true = y_true[desc_score_indices]
     weight = 1.0
 
-    tps = stable_cumsum(y_true * weight)
-    fps = stable_cumsum((1 - y_true) * weight)
+    tps = np.cumsum(y_true * weight, dtype=np.float64)
+    fps = np.cumsum((1 - y_true) * weight, dtype=np.float64)
     ps = tps + fps
     precision = np.zeros_like(tps)
     np.divide(tps, ps, out=precision, where=(ps != 0))
