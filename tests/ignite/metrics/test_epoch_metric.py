@@ -211,3 +211,21 @@ def test_skip_unrolling(available_device):
     assert torch.equal(em._targets[0].cpu(), output1[1].cpu())
     assert torch.equal(em._targets[1].cpu(), output2[1].cpu())
     assert em.compute() == 0.0
+
+
+def test_epoch_metric_load_state_dict_after_reset():
+    """Regression test for resuming list-accumulator metrics after reset (issue #3846)."""
+    def mse_fn(y_pred, y):
+        return torch.mean((y_pred - y) ** 2).item()
+
+    m = EpochMetric(mse_fn, check_compute_fn=False)
+    m.update((torch.tensor([1.0, 2.0]), torch.tensor([1.0, 2.0])))
+    m.update((torch.tensor([3.0]), torch.tensor([3.0])))
+    expected = m.compute()
+    sd = m.state_dict()
+
+    m2 = EpochMetric(mse_fn, check_compute_fn=False)
+    m2.reset()  # empty lists
+    m2.load_state_dict(sd)
+    assert m2.compute() == expected
+    assert len(m2._predictions) == 2
