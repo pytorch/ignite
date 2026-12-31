@@ -1832,6 +1832,8 @@ class BatchSizeScheduler(BaseParamScheduler):
             raise ValueError(f"Batch size returned by scheduler_fn should be a positive integer, but given {value}")
 
         self.dataloader.batch_sampler.batch_size = value  # type: ignore[assignment]
+        if engine is not None and engine.state.dataloader is self.dataloader:
+            engine.state.epoch_length = len(self.dataloader)
 
         if self.save_history and engine is not None:
             if not hasattr(engine.state, "param_history") or engine.state.param_history is None:
