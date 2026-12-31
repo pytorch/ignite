@@ -1507,6 +1507,40 @@ def test_batch_size_scheduler(save_history):
         assert trainer.state.param_history["batch_size"] == [10, 20, 30]
 
 
+def test_batch_size_scheduler_updates_epoch_length():
+    dataset = TensorDataset(torch.arange(100))
+    dataloader = DataLoader(dataset, batch_size=10)
+
+    scheduler = BatchSizeScheduler(
+        dataloader,
+        scheduler_fn=lambda e: 10 + e * 10,
+    )
+
+    trainer = Engine(lambda engine, batch: None)
+    trainer.add_event_handler(Events.EPOCH_STARTED, scheduler)
+
+    trainer.run(dataloader, max_epochs=2)
+
+    assert trainer.state.epoch_length == len(dataloader)
+
+
+def test_batch_size_scheduler_does_not_update_epoch_length_for_different_data():
+    dataset = TensorDataset(torch.arange(100))
+    dataloader = DataLoader(dataset, batch_size=10)
+
+    scheduler = BatchSizeScheduler(
+        dataloader,
+        scheduler_fn=lambda e: 10 + e * 10,
+    )
+
+    trainer = Engine(lambda engine, batch: None)
+    trainer.add_event_handler(Events.EPOCH_STARTED, scheduler)
+
+    trainer.run([0] * 20, max_epochs=2)
+
+    assert trainer.state.epoch_length == 20
+
+
 def test_batch_size_scheduler_simulate_values():
     values = BatchSizeScheduler.simulate_values(5, scheduler_fn=lambda e: 10 + e * 5)
     assert values == [[0, 10], [1, 15], [2, 20], [3, 25], [4, 30]]
