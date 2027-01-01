@@ -28,11 +28,14 @@ def test_invalid_psnr():
         psnr.update((y_pred, y.squeeze(dim=0)))
 
 
-@pytest.fixture(params=["float", "YCbCr", "uint8", "NHW shape"])
+@pytest.fixture(params=["float", "YCbCr", "uint8", "NHW shape", "N shape"])
 def test_data(request, available_device):
     manual_seed(42)
     if request.param == "float":
         y_pred = torch.rand(8, 3, 28, 28, device=available_device)
+        y = y_pred * 0.8
+    elif request.param == "N shape":
+        y_pred = torch.rand(8, device=available_device)
         y = y_pred * 0.8
     elif request.param == "YCbCr":
         y_pred = torch.randint(16, 236, (4, 1, 12, 12), dtype=torch.uint8, device=available_device)

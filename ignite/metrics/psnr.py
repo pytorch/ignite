@@ -122,7 +122,9 @@ class PSNR(Metric):
         y_pred, y = output[0].detach(), output[1].detach()
 
         dim = tuple(range(1, y.ndim))
-        mse_error = torch.pow(y_pred.to(self._double_dtype) - y.view_as(y_pred).to(self._double_dtype), 2).mean(dim=dim)
+        error = torch.pow(y_pred.to(self._double_dtype) - y.view_as(y_pred).to(self._double_dtype), 2)
+        # mean(dim=()) reduces over all dims, so keep the per-example error as is for 1-D inputs
+        mse_error = error if y.ndim == 1 else error.mean(dim=dim)
         self._sum_of_batchwise_psnr += torch.sum(10.0 * torch.log10(self.data_range**2 / (mse_error + 1e-10))).to(
             device=self._device
         )
